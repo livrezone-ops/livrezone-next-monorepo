@@ -6,6 +6,11 @@
 !/next.livrezone.com/
 !/api-next.livrezone.com/
 
+# Infra : Umami (mesure d'audience) — compose versionné, secrets dans .env ignorés
+!/infra-umami/
+/infra-umami/pgdata/
+/infra-umami/.env
+
 # CI GitHub Actions
 !/.github/
 

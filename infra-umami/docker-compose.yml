@@ -1,0 +1,46 @@
+# Umami — mesure d'audience auto-hébergée (déploiement ZCode 21/09/2026)
+# Daemon Docker ROOTLESS (user 1001). Stack autonome : umami + son Postgres.
+#
+# ⚠️ Pourquoi un Postgres dédié et pas la MariaDB existante : les migrations
+# Prisma d'Umami utilisent BIN_TO_UUID/UUID_TO_BIN (fonctions MySQL 8) qui
+# n'existent pas dans MariaDB (échec `05_add_visit_id`, testé le 21/09/2026
+# sur umami 2.20.2). La config officielle Umami = PostgreSQL.
+#
+# Exposition : port publié sur l'IP LAN uniquement (jamais 0.0.0.0), comme
+# meilisearch. Le front est Caddy (daemon système) : voir
+# /etc/openpanel/caddy/domains/umami.livrezone.com.conf → 192.168.1.202:3030.
+#
+# Rappel host : la boucle locale 127.0.0.1:<port publié> est cassée — tester
+# via http://192.168.1.202:3030.
+#
+# Commandes :
+#   DOCKER_HOST=unix:///run/user/1001/docker.sock sudo -n docker compose -f \
+#     /home/livrezone/docker-data/volumes/livrezone_html_data/_data/infra-umami/docker-compose.yml up -d
+
+services:
+  umami:
+    image: ghcr.io/umami-software/umami:postgresql-latest
+    container_name: umami
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      umami-db:
+        condition: service_healthy
+    ports:
+      - "192.168.1.202:3030:3000"
+
+  umami-db:
+    image: postgres:16-alpine
+    container_name: umami-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${UMAMI_PG_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data

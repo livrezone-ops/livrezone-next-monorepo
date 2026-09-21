@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Noto_Sans, Noto_Kufi_Arabic } from "next/font/google";
 import "./globals.css";
 import Providers from "./providers";
@@ -108,6 +109,15 @@ export default function RootLayout({
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: toJsonLd(jsonLd) }}
+        />
+        {/* Mesure d'audience Umami auto-hébergée (infra-umami/) — sans cookies,
+            pas de bandeau de consentement requis. data-domains : ne compter que
+            la prod, pas les environnements de dev. */}
+        <Script
+          src="https://umami.livrezone.com/script.js"
+          data-website-id="fde83f16-4cc8-469f-b905-87aaf000a8be"
+          data-domains="livrezone.com"
+          strategy="afterInteractive"
         />
         <Providers>
           <ReferralTracker />
