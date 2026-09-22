@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 import { trackReferralVisit } from '@/lib/referral-api';
+import { trackEvent } from '@/lib/analytics';
 
 const REF_CODE_KEY = 'livrezone.refCode';
 
@@ -31,6 +32,9 @@ export default function ReferralTracker() {
 
         // Fire and forget : jamais de blocage de la navigation pour le tracking.
         trackReferralVisit(code, pathname).catch(() => {});
+        // Même visite côté audience (Umami, panneau Événements) : permet de
+        // comparer le parrainage aux autres canaux d'acquisition.
+        trackEvent('referral-visit', { code });
 
         // URL propre : ?ref= ne doit pas rester (partages, canonique, refresh).
         params.delete('ref');
