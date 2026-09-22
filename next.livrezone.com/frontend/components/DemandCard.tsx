@@ -7,6 +7,7 @@ import {
   Phone, MessageCircle, X, Tag 
 } from "lucide-react";
 import SmartCoverImage from "@/components/SmartCoverImage";
+import { trackEvent } from "@/lib/analytics";
 
 export interface DemandItem {
   id: number;
@@ -180,6 +181,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
                   href={whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackEvent("contact-whatsapp", { context: "demand", demand_id: demand.id })}
                   className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-all flex items-center justify-center cursor-pointer shadow-2xs"
                   title="Contacter sur WhatsApp"
                 >
@@ -190,7 +192,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
               {rawPhone && (
                 <button
                   type="button"
-                  onClick={() => setShowPhoneModal(true)}
+                  onClick={() => { setShowPhoneModal(true); trackEvent("contact-call", { context: "demand", demand_id: demand.id }); }}
                   className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 hover:bg-sky-600 hover:text-white transition-all flex items-center justify-center cursor-pointer shadow-2xs"
                   title="Afficher le numéro de téléphone"
                 >
@@ -200,6 +202,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
 
               <Link
                 href={`/chat?user=${demand.user.id}`}
+                onClick={() => trackEvent("contact-message", { context: "demand", demand_id: demand.id })}
                 className="h-8 px-3 rounded-lg bg-[#6D28D9] text-white hover:bg-violet-800 transition-all text-xs font-bold flex items-center gap-1 shadow-xs cursor-pointer"
                 title="Envoyer un message sur LivreZone"
               >
@@ -314,6 +317,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
                   href={whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackEvent("contact-whatsapp", { context: "demand", demand_id: demand.id })}
                   className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-all flex items-center justify-center shadow-2xs cursor-pointer"
                   title="Contacter sur WhatsApp"
                 >
@@ -325,7 +329,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
               {rawPhone && (
                 <button
                   type="button"
-                  onClick={() => setShowPhoneModal(true)}
+                  onClick={() => { setShowPhoneModal(true); trackEvent("contact-call", { context: "demand", demand_id: demand.id }); }}
                   className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 hover:bg-sky-600 hover:text-white transition-all flex items-center justify-center shadow-2xs cursor-pointer"
                   title="Afficher le numéro de téléphone"
                 >
@@ -336,6 +340,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
               {/* Message / Chat LivreZone */}
               <Link
                 href={`/chat?user=${demand.user.id}`}
+                onClick={() => trackEvent("contact-message", { context: "demand", demand_id: demand.id })}
                 className="h-8 px-2.5 rounded-lg bg-[#6D28D9] text-white hover:bg-violet-800 transition-all text-xs font-bold flex items-center gap-1 shadow-xs cursor-pointer"
                 title="Envoyer un message sur LivreZone"
               >

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, MessageCircle, Phone, MessageSquare, X } from "lucide-react";
+import { trackEvent } from "@/lib/analytics";
 
 interface SellerContactProps {
   phone?: string | null;
@@ -50,6 +51,7 @@ export default function SellerContact({ phone, userId }: SellerContactProps) {
               href={waLink}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackEvent("contact-whatsapp", { context: "seller", seller_id: userId })}
               className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#25D366] hover:bg-gray-50 rounded-t-lg transition-colors border-b border-gray-50"
             >
               <MessageCircle className="w-4 h-4" />
@@ -61,6 +63,7 @@ export default function SellerContact({ phone, userId }: SellerContactProps) {
             onClick={() => {
               setOpen(false);
               setShowPhoneModal(true);
+              trackEvent("contact-call", { context: "seller", seller_id: userId });
             }}
             className="w-full flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors border-b border-gray-50 cursor-pointer"
           >
@@ -69,7 +72,7 @@ export default function SellerContact({ phone, userId }: SellerContactProps) {
           </button>
           <Link
             href={`/chat?user=${userId}`}
-            onClick={() => setOpen(false)}
+            onClick={() => { setOpen(false); trackEvent("contact-message", { context: "seller", seller_id: userId }); }}
             className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 rounded-b-lg transition-colors"
           >
             <MessageSquare className="w-4 h-4" />

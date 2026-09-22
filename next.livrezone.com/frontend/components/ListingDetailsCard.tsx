@@ -11,6 +11,7 @@ import SmartCoverImage from "@/components/SmartCoverImage";
 import { resolveListingCover } from "@/lib/listings-api";
 import { useCommerce } from "@/lib/commerce-store";
 import { useToast } from "@/components/Toast";
+import { trackEvent } from "@/lib/analytics";
 
 interface Listing {
   id: number;
@@ -415,10 +416,11 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
             <div className="space-y-2.5">
               {/* WhatsApp Primary Button (Masqué si numéro fixe ou has_whatsapp === false) */}
               {hasWhatsapp && (
-                <a 
-                  href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent("Bonjour, je suis intéressé par votre annonce sur LivreZone : " + listing.title)}%0A${encodeURIComponent(shareUrl)}`} 
-                  target="_blank" 
+                <a
+                  href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent("Bonjour, je suis intéressé par votre annonce sur LivreZone : " + listing.title)}%0A${encodeURIComponent(shareUrl)}`}
+                  target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackEvent("contact-whatsapp", { context: "listing", listing_id: listing.id })}
                   className="w-full h-12 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-white text-sm font-bold shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2.5 transition-all cursor-pointer active:scale-[0.99]"
                 >
                   <MessageCircle className="w-5 h-5 fill-current" />
@@ -428,16 +430,17 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
 
               {/* Phone & Chat Secondary Grid */}
               <div className="grid grid-cols-2 gap-2.5">
-                <button 
-                  onClick={() => setShowPhoneModal(true)}
+                <button
+                  onClick={() => { setShowPhoneModal(true); trackEvent("contact-call", { context: "listing", listing_id: listing.id }); }}
                   className="h-11 rounded-xl bg-white border border-gray-300 text-gray-800 hover:bg-gray-50 hover:border-gray-400 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
                 >
                   <Phone className="w-4 h-4 text-gray-600" />
                   <span>Téléphone</span>
                 </button>
 
-                <Link 
+                <Link
                   href={`/chat?user=${listing.user.id}`}
+                  onClick={() => trackEvent("contact-message", { context: "listing", listing_id: listing.id })}
                   className="h-11 rounded-xl bg-white border border-gray-300 text-gray-800 hover:bg-gray-50 hover:border-gray-400 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
                 >
                   <MessageSquare className="w-4 h-4 text-gray-600" />

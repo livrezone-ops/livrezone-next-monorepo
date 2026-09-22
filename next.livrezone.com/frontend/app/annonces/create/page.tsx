@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Loader2, AlertTriangle } from "lucide-react";
 import ToastContainer from "@/components/Toast";
 import { useToasts } from "@/hooks/useToasts";
+import { trackEvent } from "@/lib/analytics";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -104,6 +105,7 @@ function CreateListingInner() {
           <ListingForm
             prefillBookIdentifier={prefillBookIdentifier}
             onSubmitSuccess={() => {
+              trackEvent("listing-created");
               pushToast("Votre annonce a été publiée avec succès");
               setTimeout(() => router.push("/dashboard"), 1200);
             }}
