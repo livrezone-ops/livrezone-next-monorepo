@@ -65,7 +65,12 @@ class AuthController extends Controller
     {
         $validated = $request->validated();
 
-        if (! Auth::guard('web')->attempt($validated)) {
+        // « Se souvenir de moi » : demandé explicitement (app Android admin).
+        // Retiré des identifiants : le provider le prendrait pour une clause WHERE.
+        $remember = (bool) ($validated['remember'] ?? false);
+        unset($validated['remember']);
+
+        if (! Auth::guard('web')->attempt($validated, $remember)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Identifiants invalides.',

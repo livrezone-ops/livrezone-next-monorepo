@@ -16,6 +16,10 @@ class LoginRequest extends FormRequest
         return [
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
+            // « Se souvenir de moi » (jeton remember_me Laravel). Optionnel :
+            // envoyé uniquement par l'app Android d'administration. Absent par
+            // défaut → comportement inchangé pour le site.
+            'remember' => ['sometimes', 'boolean'],
         ];
     }
 }
