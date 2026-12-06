@@ -28,7 +28,8 @@ const API_BASE = (process.env.INTERNAL_API_URL
 async function getBookDetails(slug: string) {
   // Extract ID or ISBN from the slug (e.g., 42-978123-harry-potter -> 42)
   const identifier = slug.split("-")[0];
-  if (!identifier) return null;
+  // Rejette immédiatement /books/null, /books/undefined, etc. sans appeler l'API
+  if (!identifier || !/^\d+$/.test(identifier)) return null;
 
   try {
     const res = await fetch(`${API_BASE}/api/books/${identifier}`, {
