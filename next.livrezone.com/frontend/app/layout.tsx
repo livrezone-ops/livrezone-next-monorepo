@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Noto_Sans, Noto_Kufi_Arabic } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import Providers from "./providers";
 import Header from "@/components/Header";
@@ -11,16 +11,18 @@ import { toJsonLd } from "@/lib/safe-json-ld";
 import { SITE_URL } from "@/lib/site-url";
 import { ogDefaults } from "@/lib/og";
 
-const notoSans = Noto_Sans({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
+const notoSans = localFont({
+  src: "./fonts/noto-sans-latin-wght-normal.woff2",
+  weight: "300 800",
+  style: "normal",
   variable: "--font-noto-sans",
   display: "swap",
 });
 
-const notoKufiArabic = Noto_Kufi_Arabic({
-  subsets: ["arabic"],
-  weight: ["400", "500", "600", "700", "800", "900"],
+const notoKufiArabic = localFont({
+  src: "./fonts/noto-kufi-arabic-arabic-wght-normal.woff2",
+  weight: "400 900",
+  style: "normal",
   variable: "--font-noto-kufi-arabic",
   display: "swap",
 });

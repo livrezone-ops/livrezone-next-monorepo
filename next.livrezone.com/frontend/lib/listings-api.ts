@@ -2,6 +2,14 @@
 // Même convention d'URL que la page d'accueil (INTERNAL_API_URL puis NEXT_PUBLIC_API_URL).
 import { SITE_URL } from "@/lib/site-url";
 
+export interface ListingImage {
+  id: number;
+  listing_id?: number;
+  path: string;
+  sort_order: number;
+  url: string;
+}
+
 export interface ListingSummary {
   id: number;
   user_id: number;
@@ -14,6 +22,8 @@ export interface ListingSummary {
   cover_url?: string | null;
   cover_source_url?: string | null;
   cover_thumbnail_url?: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
   book?: {
     isbn_13?: string | null;
     authors?: string[] | string | null;
@@ -128,6 +138,54 @@ export function resolveListingCover(
   return bookCover || listing.cover_source_url || null;
 }
 
+function isPlaceholderCoverUrl(url?: string | null): boolean {
+  return !url || url.includes("no-cover.svg");
+}
+
+function isUserUploadPath(path?: string | null): boolean {
+  if (!path) return false;
+  return path.startsWith("covers/users/") || path.startsWith("book-covers/user-uploads/");
+}
+
+/**
+ * Liste ordonnée et dédupliquée de toutes les images d'une annonce :
+ * 1. Couverture principale (catalogue `books` prioritaire via resolveListingCover)
+ * 2. Ancienne photo vendeur dans `listing.cover_path` si distincte de la couverture catalogue
+ * 3. Photos supplémentaires de la galerie `listing.images`
+ */
+export function resolveListingGallery(
+  listing: Pick<
+    ListingDetail,
+    "cover_url" | "cover_path" | "cover_source_url" | "book" | "images"
+  >,
+): string[] {
+  const urls: string[] = [];
+  const pushUnique = (candidate?: string | null) => {
+    const clean = candidate?.trim();
+    if (!clean || isPlaceholderCoverUrl(clean) || urls.includes(clean)) {
+      return;
+    }
+    urls.push(clean);
+  };
+
+  pushUnique(resolveListingCover(listing));
+
+  if (isUserUploadPath(listing.cover_path)) {
+    pushUnique(listing.cover_url || `${API_BASE}/storage/${listing.cover_path}`);
+  }
+
+  if (Array.isArray(listing.images) && listing.images.length > 0) {
+    const sorted = [...listing.images].sort(
+      (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id,
+    );
+    for (const img of sorted) {
+      pushUnique(img.url || (img.path ? `${API_BASE}/storage/${img.path}` : null));
+    }
+  }
+
+  return urls;
+}
+
 const API_BASE = (process.env.INTERNAL_API_URL
   || process.env.NEXT_PUBLIC_API_URL
   || "https://api-next.livrezone.com").replace(/\/api\/?$/, "");
@@ -186,6 +244,8 @@ export interface ListingDetail {
   id: number;
   user_id: number;
   title: string;
+  author?: string | null;
+  publisher?: string | null;
   description: string;
   book_condition: string;
   price: number;
@@ -194,7 +254,10 @@ export interface ListingDetail {
   cover_url?: string | null;
   cover_source_url?: string | null;
   cover_thumbnail_url?: string | null;
+  images?: ListingImage[];
   isbn_13?: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
   user: {
     id: number;
     name: string;

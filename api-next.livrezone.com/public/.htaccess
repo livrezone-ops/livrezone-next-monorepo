@@ -23,3 +23,11 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+<IfModule mod_headers.c>
+    # Cache 1 mois (navigateur + Cloudflare) pour les photos d'annonces (/storage/covers/*)
+    # et avatars (/storage/profiles/*), dont les noms de fichiers sont aléatoires par upload.
+    <FilesMatch "\.(webp|jpe?g|png|gif|svg|ico|avif)$">
+        Header set Cache-Control "public, max-age=2592000"
+    </FilesMatch>
+</IfModule>

@@ -15,6 +15,7 @@ class AdminTogglePromoRequest extends FormRequest
     {
         return [
             'active' => 'required|boolean',
+            'expires_at' => 'nullable|date',
         ];
     }
 }

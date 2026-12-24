@@ -119,7 +119,11 @@ class AdminPaymentService
         }
 
         $updated = DB::transaction(function () use ($payment) {
-            $months = ($payment->period ?? 'monthly') === 'yearly' ? 12 : 1;
+            $months = match ($payment->period ?? 'monthly') {
+                'yearly' => 12,
+                'semiannual' => 6,
+                default => 1,
+            };
 
             $payment->update([
                 'status' => 'paid',
@@ -169,6 +173,9 @@ class AdminPaymentService
             'code' => strtoupper($data['code']),
             'type' => $data['type'],
             'value' => $data['value'],
+            'period' => $data['period'] ?? null,
+            'subscription_type' => $data['subscription_type'] ?? null,
+            'user_id' => $data['user_id'] ?? null,
             'is_active' => $data['is_active'] ?? true,
             'expires_at' => $data['expires_at'] ?? null,
             'max_uses' => $data['max_uses'] ?? null,
@@ -177,9 +184,21 @@ class AdminPaymentService
 
     public function updateDiscountCode(DiscountCode $code, array $data): DiscountCode
     {
-        $code->update(collect($data)->only([
+        $payload = collect($data)->only([
             'code', 'type', 'value', 'is_active', 'expires_at', 'max_uses',
-        ])->filter(fn ($v) => $v !== null)->all());
+        ])->filter(fn ($v) => $v !== null)->all();
+
+        if (array_key_exists('period', $data)) {
+            $payload['period'] = $data['period'];
+        }
+        if (array_key_exists('subscription_type', $data)) {
+            $payload['subscription_type'] = $data['subscription_type'];
+        }
+        if (array_key_exists('user_id', $data)) {
+            $payload['user_id'] = $data['user_id'];
+        }
+
+        $code->update($payload);
 
         return $code->fresh();
     }

@@ -6,6 +6,7 @@ import { Search, Loader2 } from "lucide-react";
 import api from "@/lib/axios";
 import { buildListingPath, resolveListingCover, type ListingSummary } from "@/lib/listings-api";
 import SmartCoverImage from "@/components/SmartCoverImage";
+import { formatMadPrice, hasValidDiscount, toIntPrice } from "@/lib/price";
 
 interface HeaderSearchProps {
   onCloseMobile?: () => void;
@@ -130,10 +131,9 @@ export default function HeaderSearch({ onCloseMobile, isMobile = false }: Header
                     ? listing.book.authors.join(", ")
                     : listing.book.authors
                   : null;
-                const price = Number(listing.price);
-                const discountPrice =
-                  listing.discount_price != null ? Number(listing.discount_price) : null;
-                const hasDiscount = discountPrice !== null && discountPrice < price;
+                const price = toIntPrice(listing.price) ?? 0;
+                const discountPrice = toIntPrice(listing.discount_price);
+                const hasDiscount = hasValidDiscount(price, discountPrice);
 
                 return (
                   <li
@@ -161,11 +161,11 @@ export default function HeaderSearch({ onCloseMobile, isMobile = false }: Header
                       )}
                       <div className="mt-0.5 flex items-baseline gap-2">
                         <span className={`text-xs font-black ${hasDiscount ? "text-[#F97316]" : "text-gray-900"}`}>
-                          {new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(hasDiscount ? discountPrice! : price)} MAD
+                          {formatMadPrice(hasDiscount ? discountPrice : price)} MAD
                         </span>
                         {hasDiscount && (
                           <span className="text-[10px] text-gray-400 line-through">
-                            {new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(price)}
+                            {formatMadPrice(price)}
                           </span>
                         )}
                       </div>

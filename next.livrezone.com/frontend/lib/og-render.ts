@@ -39,17 +39,30 @@ async function getBrowser(): Promise<Browser> {
   return browserPromise;
 }
 
+export interface RenderPngOptions {
+  width?: number;
+  height?: number;
+  deviceScaleFactor?: number;
+}
+
 /**
- * Rend un document HTML complet en PNG 2400×1260 (viewport 1200×630,
- * deviceScaleFactor 2). Le HTML embarque tout en data URI (fontes, images) :
+ * Rend un document HTML complet en PNG aux dimensions souhaitées
+ * (par défaut 1200×630 @2x). Le HTML embarque tout en data URI (fontes, images) :
  * aucun accès réseau du navigateur.
  */
-export async function renderCardPNG(html: string): Promise<Buffer> {
+export async function renderHtmlToPNG(
+  html: string,
+  options: RenderPngOptions = {},
+): Promise<Buffer> {
+  const width = options.width ?? 1200;
+  const height = options.height ?? 630;
+  const deviceScaleFactor = options.deviceScaleFactor ?? 2;
+
   const run = async (): Promise<Buffer> => {
     const browser = await getBrowser();
     const page = await browser.newPage();
     try {
-      await page.setViewport({ width: 1200, height: 630, deviceScaleFactor: 2 });
+      await page.setViewport({ width, height, deviceScaleFactor });
       await page.setContent(html, { waitUntil: "load", timeout: 10000 });
       await page.evaluate(async () => {
         await document.fonts.ready;
@@ -70,4 +83,12 @@ export async function renderCardPNG(html: string): Promise<Buffer> {
   const next = queue.then(run, run);
   queue = next.catch(() => undefined);
   return next;
+}
+
+/**
+ * Rend un document HTML complet en PNG 2400×1260 (viewport 1200×630,
+ * deviceScaleFactor 2). Wrapper conservé pour compatibilité OG existante.
+ */
+export async function renderCardPNG(html: string): Promise<Buffer> {
+  return renderHtmlToPNG(html, { width: 1200, height: 630, deviceScaleFactor: 2 });
 }

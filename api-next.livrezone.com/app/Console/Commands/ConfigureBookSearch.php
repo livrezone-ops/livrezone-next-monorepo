@@ -11,7 +11,7 @@ class ConfigureBookSearch extends Command
 {
     protected $signature = 'books:configure-search';
 
-    protected $description = 'Configure les attributs filterable/sortable de l\'index Meilisearch "books" (requis pour filtrer par catégorie/langue/niveau sans scanner MySQL).';
+    protected $description = 'Configure les attributs searchable/typoTolerance/filterable/sortable de l\'index Meilisearch "books" (requis pour filtrer et chercher les ISBN sans fautes de frappe).';
 
     public function handle(): int
     {
@@ -26,6 +26,20 @@ class ConfigureBookSearch extends Command
 
         $client = new Client($host, $key);
         $index = $client->index((new Book)->searchableAs());
+
+        // Limite la recherche plein texte aux champs bibliographiques (exclut cover_url,
+        // id, authors_list et IDs de filtres) et désactive la tolérance aux fautes sur
+        // les ISBN pour éviter les faux positifs à 1-2 chiffres d'écart.
+        $index->updateSearchableAttributes([
+            'title',
+            'authors',
+            'isbn_13',
+            'publisher',
+        ]);
+
+        $index->updateTypoTolerance([
+            'disableOnAttributes' => ['isbn_13'],
+        ]);
 
         $index->updateFilterableAttributes([
             'default_category_id',
@@ -55,7 +69,7 @@ class ConfigureBookSearch extends Command
                 'maxTotalHits' => 1000000,
             ]);
 
-        $this->info('Index Meilisearch « '.(new Book)->searchableAs().' » : filterable + sortable + maxTotalHits appliqués.');
+        $this->info('Index Meilisearch « '.(new Book)->searchableAs().' » : searchable + typoTolerance + filterable + sortable + maxTotalHits appliqués.');
         $this->info('Ensuite, réindexez : php artisan scout:import "App\Models\Book"');
 
         return 0;

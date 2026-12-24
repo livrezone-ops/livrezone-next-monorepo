@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Listing;
 use Illuminate\Support\Facades\Log;
 use Intervention\Image\Encoders\WebpEncoder;
 use Intervention\Image\Laravel\Facades\Image;
@@ -55,16 +56,42 @@ class ThumbnailService
                     continue;
                 }
 
-                if (! is_dir($thumbDir) && ! mkdir($thumbDir, 0755, true) && ! is_dir($thumbDir)) {
+                if (! is_dir($thumbDir) && ! mkdir($thumbDir, 0775, true) && ! is_dir($thumbDir)) {
                     return;
                 }
 
                 $image = Image::decode($source)->scaleDown(width: $size);
+                if (is_file($thumbPath)) {
+                    @unlink($thumbPath);
+                }
                 file_put_contents($thumbPath, (string) $image->encode(new WebpEncoder(quality: 82)));
             }
         } catch (\Throwable $e) {
             Log::warning('ThumbnailService: '.$e->getMessage(), ['cover_path' => $coverPath]);
         }
+    }
+
+    /** Racine couvertures : dossier parent de originals/ (mêmes règles que le proxy) */
+    public static function resolveBaseRoot(): string
+    {
+        return self::baseRoot();
+    }
+
+    /** Sous-dossier de sharding public : 2 derniers chiffres du nom, '00' sinon */
+    public static function resolveShard(string $filename): string
+    {
+        return self::shardFor($filename);
+    }
+
+    /** Localise l'original disque d'une couverture catalogue (ou null si introuvable) */
+    public static function locateOriginal(?string $coverPath): ?string
+    {
+        $filename = self::catalogFilename($coverPath);
+        if ($filename === null) {
+            return null;
+        }
+
+        return self::locateSource(self::baseRoot(), $filename);
     }
 
     /** Racine couvertures : dossier parent de originals/ (mêmes règles que le proxy) */
@@ -85,7 +112,7 @@ class ThumbnailService
 
         if ($path === ''
             || preg_match('#^https?://#i', $path)
-            || \App\Traits\HasCoverUrls::isUserUploadedCover($path)
+            || Listing::isUserUploadedCover($path)
         ) {
             return null;
         }

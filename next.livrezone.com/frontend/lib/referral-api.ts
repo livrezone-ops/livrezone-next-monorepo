@@ -21,6 +21,9 @@ export interface ReferralRewardView {
     reward_type: string;
     reward_label: string;
     repeatable: boolean;
+    grants_count?: number;
+    already_redeemed?: boolean;
+    can_redeem?: boolean;
     progress: ReferralProgress;
     unlocked: boolean;
 }
@@ -30,6 +33,7 @@ export interface ReferralGrantView {
     reward_name: string | null;
     reward_label: string | null;
     reward_type?: string | null;
+    signups_spent?: number;
     status: 'granted' | 'delivered' | 'cancelled';
     granted_at: string | null;
     delivered_at: string | null;
@@ -43,6 +47,9 @@ export interface ReferralOverview {
     stats: {
         shares: number;
         signups: number;
+        signups_total?: number;
+        signups_spent?: number;
+        signups_available?: number;
         rewards_count: number;
     };
     rewards: ReferralRewardView[];
@@ -55,13 +62,14 @@ export async function fetchReferralOverview(): Promise<ReferralOverview> {
     return data;
 }
 
-/** Pose le cookie d'attribution + compte la visite (appel public, sans auth). */
+/**
+ * Pose le cookie d'attribution + compte la visite (appel public, sans auth).
+ * Initialise d'abord le cookie XSRF-TOKEN Sanctum (requis car /api/* est stateful),
+ * puis appelle l'alias neutre /api/referral/visit (moins ciblé par les adblockers).
+ */
 export async function trackReferralVisit(code: string, path?: string): Promise<void> {
-    await api.post(
-        `${API_ROOT}/referral/track`,
-        { code, path },
-        { baseURL: '' },
-    );
+    await api.get(`${API_ROOT}/sanctum/csrf-cookie`, { baseURL: '' });
+    await api.post('/referral/visit', { code, path });
 }
 
 /** Adresse de livraison d'une récompense physique (livre, cadeau). */
@@ -70,4 +78,12 @@ export async function claimReferralGrant(
     payload: { full_name: string; phone: string; address: string; city: string },
 ): Promise<void> {
     await api.post(`/referral/grants/${grantId}/claim`, payload);
+}
+
+/** Échange explicite d'un palier : consomme les parrainages du solde disponible. */
+export async function redeemReferralReward(
+    rewardId: number,
+): Promise<{ message: string; grant: ReferralGrantView; overview: ReferralOverview }> {
+    const { data } = await api.post(`/referral/rewards/${rewardId}/redeem`);
+    return data;
 }

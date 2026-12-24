@@ -38,6 +38,7 @@ const SHOW_FACEBOOK = false;
 
 function LoginForm() {
     const {
+        user,
         isAuthenticated,
         isLoading,
         loginWithProvider,
@@ -79,6 +80,7 @@ function LoginForm() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [passwordConfirmation, setPasswordConfirmation] = useState('');
+    const [remember, setRemember] = useState(false);
 
     const verified = searchParams.get('verified') === '1';
 
@@ -90,10 +92,12 @@ function LoginForm() {
 
     useEffect(() => {
         if (isAuthenticated) {
-            const destination = safeNextPath(consumePendingPath()) || '/dashboard';
+            const defaultDestination = user?.is_admin ? '/admin' : '/dashboard';
+            const destination =
+                safeNextPath(consumePendingPath()) || defaultDestination;
             router.replace(destination);
         }
-    }, [isAuthenticated, router]);
+    }, [isAuthenticated, user?.is_admin, router]);
 
     if (isLoading) {
         return (
@@ -129,7 +133,7 @@ function LoginForm() {
         setPending(true);
 
         try {
-            await loginWithCredentials(email, password);
+            await loginWithCredentials(email, password, remember);
         } catch (err) {
             setError(
                 getApiErrorMessage(
@@ -477,6 +481,22 @@ function LoginForm() {
                                         )}
                                     </button>
                                 </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                <input
+                                    id="login-remember"
+                                    type="checkbox"
+                                    checked={remember}
+                                    onChange={(e) => setRemember(e.target.checked)}
+                                    className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-[#6D28D9] focus:ring-2 focus:ring-[#6D28D9]/20"
+                                />
+                                <label
+                                    htmlFor="login-remember"
+                                    className="cursor-pointer select-none text-xs sm:text-sm font-medium text-slate-600"
+                                >
+                                    Se souvenir de moi
+                                </label>
                             </div>
 
                             <button

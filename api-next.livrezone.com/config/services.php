@@ -51,9 +51,31 @@ return [
 
     'whatsapp' => [
         'enabled' => env('WHATSAPP_ENABLED', false),
+        'bot_enabled' => env('WHATSAPP_BOT_ENABLED', true),
+        'humanize_delay' => env('WHATSAPP_BOT_HUMANIZE_DELAY', true),
         'api_url' => env('WHATSAPP_API_URL'),
         'api_key' => env('WHATSAPP_API_KEY'),
         'instance' => env('WHATSAPP_INSTANCE', 'livrezone'),
+        'webhook_secret' => env('WHATSAPP_WEBHOOK_SECRET'),
+    ],
+
+    'umami' => [
+        'url' => env('UMAMI_URL', 'http://192.168.1.202:3030'),
+        'website_id' => env('UMAMI_WEBSITE_ID'),
+        'username' => env('UMAMI_USERNAME'),
+        'password' => env('UMAMI_PASSWORD'),
+    ],
+
+    'book_scraper' => [
+        'url' => env('BOOK_SCRAPER_URL', 'http://book-scraper:8000'),
+        'token' => env('BOOK_SCRAPER_TOKEN'),
+        'timeout' => (int) env('BOOK_SCRAPER_TIMEOUT', 20),
+    ],
+
+    'cloudflare' => [
+        'zone_id' => env('CLOUDFLARE_ZONE_ID'),
+        'api_token' => env('CLOUDFLARE_API_TOKEN'),
+        'purge_token' => env('CLOUDFLARE_PURGE_TOKEN'),
     ],
 
 ];

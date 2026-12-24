@@ -8,6 +8,7 @@ import { toJsonLd } from "@/lib/safe-json-ld";
 import { SITE_URL } from "@/lib/site-url";
 import { ogDefaults } from "@/lib/og";
 import { resolveListingCover } from "@/lib/listings-api";
+import { toIntPrice } from "@/lib/price";
 import {
   BookOpen,
   Store,
@@ -33,6 +34,8 @@ interface Listing {
   cover_path?: string | null;
   cover_url?: string | null;
   cover_source_url?: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
   book?: {
     isbn_13?: string | null;
     authors?: string[] | string | null;
@@ -96,6 +99,8 @@ export type SlimListing = {
   coverUrl: string | null;
   url: string;
   city: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
   isbn?: string | null;
   user_id?: number | null;
   sellerNickname?: string | null;
@@ -124,13 +129,15 @@ function toSlimListing(listing: Listing): SlimListing {
   return {
     id: listing.id,
     title: listing.title,
-    price: listing.price,
-    discount_price: listing.discount_price ?? null,
+    price: toIntPrice(listing.price) ?? 0,
+    discount_price: toIntPrice(listing.discount_price),
     book_condition: listing.book_condition,
     authors,
     coverUrl,
     url,
     city: listing.user?.profile?.city?.name || null,
+    published_at: listing.published_at ?? null,
+    created_at: listing.created_at ?? null,
     isbn: listing.isbn_13 || listing.book?.isbn_13 || null,
     user_id: listing.user_id ?? null,
     sellerNickname: nickname,

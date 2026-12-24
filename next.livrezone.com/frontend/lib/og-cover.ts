@@ -25,7 +25,9 @@ function sniffImageMime(buffer: Buffer): string | null {
   return null;
 }
 
-export async function fetchCoverAsDataUri(url: string): Promise<string | null> {
+export async function fetchCoverBuffer(
+  url: string,
+): Promise<{ buffer: Buffer; mime: string } | null> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -39,8 +41,14 @@ export async function fetchCoverAsDataUri(url: string): Promise<string | null> {
     if (buffer.byteLength === 0 || buffer.byteLength > MAX_BYTES) return null;
     const mime = sniffImageMime(buffer);
     if (!mime) return null;
-    return `data:${mime};base64,${buffer.toString("base64")}`;
+    return { buffer, mime };
   } catch {
     return null;
   }
+}
+
+export async function fetchCoverAsDataUri(url: string): Promise<string | null> {
+  const res = await fetchCoverBuffer(url);
+  if (!res) return null;
+  return `data:${res.mime};base64,${res.buffer.toString("base64")}`;
 }

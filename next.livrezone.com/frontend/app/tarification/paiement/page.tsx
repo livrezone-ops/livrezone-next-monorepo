@@ -13,6 +13,7 @@ import {
   Search,
 } from "lucide-react";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/api-error";
 import { useAuth } from "@/hooks/useAuth";
 import { useDebounced } from "@/hooks/useDebounced";
 import PendingAuthRedirect from "@/components/PendingAuthRedirect";
@@ -20,6 +21,8 @@ import PendingAuthRedirect from "@/components/PendingAuthRedirect";
 interface PricingConfig {
   pro_price: number;
   premium_price: number;
+  pro_price_semiannual?: number;
+  premium_price_semiannual?: number;
   pro_price_yearly: number;
   premium_price_yearly: number;
   payment_gateways?: string[];
@@ -50,11 +53,12 @@ function PaiementContent() {
   const planLabel = plan === "pro" ? "Pro" : "Premium";
 
   const [pricing, setPricing] = useState<PricingConfig | null>(null);
-  const [period, setPeriod] = useState<"monthly" | "yearly">("monthly");
+  const [period, setPeriod] = useState<"monthly" | "semiannual" | "yearly">("monthly");
   const [method, setMethod] = useState("virement");
   const [coupon, setCoupon] = useState("");
   const debouncedCoupon = useDebounced(coupon, 450);
   const [preview, setPreview] = useState<{ amount: number; discount: number; coupon_valid: boolean } | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<
@@ -92,9 +96,19 @@ function PaiementContent() {
           period,
           discount_code: debouncedCoupon.trim() || undefined,
         });
-        if (!cancelled) setPreview(data);
-      } catch {
-        if (!cancelled) setPreview(null); // coupon invalide : retour au prix de base
+        if (!cancelled) {
+          setPreview(data);
+          setCouponError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setPreview(null); // coupon invalide : retour au prix de base
+          setCouponError(
+            debouncedCoupon.trim()
+              ? getApiErrorMessage(err, "Code de réduction invalide ou expiré.")
+              : null,
+          );
+        }
       }
     })();
 
@@ -120,8 +134,13 @@ function PaiementContent() {
   const isGateway = ["cmi", "fatourati"].includes(method);
 
   const monthly = plan === "pro" ? config.pro_price : config.premium_price;
+  const semiannual =
+    plan === "pro"
+      ? (config.pro_price_semiannual ?? monthly * 6)
+      : (config.premium_price_semiannual ?? monthly * 6);
   const yearly = plan === "pro" ? config.pro_price_yearly : config.premium_price_yearly;
-  const baseAmount = period === "yearly" ? yearly : monthly;
+  const baseAmount =
+    period === "yearly" ? yearly : period === "semiannual" ? semiannual : monthly;
   const amount = preview?.amount ?? baseAmount;
   const couponApplied = (preview?.discount ?? 0) > 0;
 
@@ -246,7 +265,7 @@ function PaiementContent() {
         </p>
 
         {/* Choix de période */}
-        <div className="grid sm:grid-cols-2 gap-4 mt-8">
+        <div className="grid sm:grid-cols-3 gap-4 mt-8">
           <button
             type="button"
             onClick={() => setPeriod("monthly")}
@@ -261,6 +280,24 @@ function PaiementContent() {
               {monthly} <span className="text-base font-semibold text-slate-500">DH/mois</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">Sans engagement, renouvelable chaque mois.</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPeriod("semiannual")}
+            className={`relative rounded-2xl border p-5 text-left transition-all cursor-pointer ${
+              period === "semiannual"
+                ? "border-[#6D28D9] bg-violet-50/40 shadow-md ring-2 ring-[#6D28D9]/20"
+                : "border-gray-200 bg-white hover:border-[#6D28D9]/40"
+            }`}
+          >
+            <p className="font-black text-sm uppercase tracking-wide text-slate-900">6 mois</p>
+            <p className="text-3xl font-black text-slate-900 mt-2">
+              {semiannual} <span className="text-base font-semibold text-slate-500">DH</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Soit {(semiannual / 6).toFixed(0)} DH/mois sur 6 mois.
+            </p>
           </button>
 
           <button
@@ -362,17 +399,17 @@ function PaiementContent() {
             placeholder="Ex : BIENVENUE10"
             className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm uppercase focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/40 focus:border-[#6D28D9]"
           />
-          {debouncedCoupon.trim() !== "" && preview && (
-            couponApplied ? (
+          {debouncedCoupon.trim() !== "" && (
+            couponApplied && preview ? (
               <p className="mt-2 text-xs font-bold text-emerald-600 flex items-center gap-1">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Code appliqué : −{preview.discount} DH sur le total
               </p>
-            ) : (
+            ) : couponError ? (
               <p className="mt-2 text-xs font-bold text-rose-600">
-                Code invalide ou expiré — le prix affiché ne tient pas compte du code.
+                {couponError}
               </p>
-            )
+            ) : null
           )}
         </div>
 
@@ -395,7 +432,7 @@ function PaiementContent() {
             )}
             <div className="flex items-center justify-between pt-2 border-t border-gray-100">
               <span className="text-sm text-slate-600">
-                Total {period === "yearly" ? "annuel" : "mensuel"}
+                Total {period === "yearly" ? "annuel" : period === "semiannual" ? "6 mois" : "mensuel"}
               </span>
               <span className="text-2xl font-black text-slate-900">{amount} DH</span>
             </div>

@@ -10,6 +10,7 @@ use App\Support\NotificationChannels;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -28,11 +29,17 @@ class SubscriptionService
 
     public const PROMO_SETTING_KEY = 'promo_pro_free';
 
+    public const PROMO_UNTIL_CACHE_KEY = 'livrezone.promo_pro_free_until';
+
+    public const PROMO_UNTIL_SETTING_KEY = 'promo_pro_free_until';
+
     /** Réglages modifiables depuis l'admin : clé de réglage => clé .env de repli. */
     public const EDITABLE_SETTINGS = [
         'max_free_listings' => 'MAX_FREE_LISTINGS',
         'pro_price' => 'PRO_PRICE',
         'premium_price' => 'PREMIUM_PRICE',
+        'pro_price_semiannual' => 'PRO_PRICE_SEMIANNUAL',
+        'premium_price_semiannual' => 'PREMIUM_PRICE_SEMIANNUAL',
         'pro_price_yearly' => 'PRO_PRICE_YEARLY',
         'premium_price_yearly' => 'PREMIUM_PRICE_YEARLY',
         'notification_delay_hours' => 'PRO_NOTIFICATION_DELAY_HOURS',
@@ -128,6 +135,8 @@ class SubscriptionService
             'max_free_listings' => $this->getMaxFreeListings(),
             'pro_price' => $this->getProPrice(),
             'premium_price' => $this->getPremiumPrice(),
+            'pro_price_semiannual' => $this->getProPriceSemiannual(),
+            'premium_price_semiannual' => $this->getPremiumPriceSemiannual(),
             'pro_price_yearly' => $this->getProPriceYearly(),
             'premium_price_yearly' => $this->getPremiumPriceYearly(),
             'notification_delay_hours' => $this->getNotificationDelayHours(),
@@ -142,6 +151,29 @@ class SubscriptionService
             'gateway_cmi' => (int) app(PaymentGatewayService::class)->isEnabled('cmi'),
             'gateway_fatourati' => (int) app(PaymentGatewayService::class)->isEnabled('fatourati'),
         ];
+    }
+
+    /**
+     * Prix semestriel (6 mois) Pro (par défaut 6× le mensuel si non défini).
+     */
+    public function getProPriceSemiannual(): float
+    {
+        return $this->semiannualPrice('pro_price_semiannual', 'PRO_PRICE_SEMIANNUAL', $this->getProPrice());
+    }
+
+    /**
+     * Prix semestriel (6 mois) Premium (par défaut 6× le mensuel si non défini).
+     */
+    public function getPremiumPriceSemiannual(): float
+    {
+        return $this->semiannualPrice('premium_price_semiannual', 'PREMIUM_PRICE_SEMIANNUAL', $this->getPremiumPrice());
+    }
+
+    private function semiannualPrice(string $key, string $envKey, float $monthlyPrice): float
+    {
+        $value = (float) $this->setting($key, $envKey, 0);
+
+        return $value > 0 ? $value : round($monthlyPrice * 6, 2);
     }
 
     /**
@@ -172,10 +204,12 @@ class SubscriptionService
      * Promo « Pro offert pour les free » : pilotée depuis l'admin (persistée
      * en DB, mise en cache pour la perf), avec repli sur la variable
      * d'environnement si aucun réglage n'a jamais été enregistré.
+     * Prend en compte la date d'expiration optionnelle `promo_pro_free_until`
+     * (évaluée dynamiquement : coupure automatique à la fin du jour indiqué).
      */
     public function isPromoProFree(): bool
     {
-        return Cache::rememberForever(self::PROMO_CACHE_KEY, function () {
+        $enabled = Cache::rememberForever(self::PROMO_CACHE_KEY, function () {
             try {
                 $setting = Setting::find(self::PROMO_SETTING_KEY);
             } catch (\Throwable) {
@@ -188,19 +222,67 @@ class SubscriptionService
 
             return filter_var(env('PROMO_PRO_FREE', false), FILTER_VALIDATE_BOOLEAN);
         });
+
+        if (! $enabled) {
+            return false;
+        }
+
+        $until = $this->getPromoProFreeUntil();
+        if ($until !== null) {
+            try {
+                if (Carbon::parse($until)->endOfDay()->isPast()) {
+                    return false;
+                }
+            } catch (\Throwable) {
+                // Valeur mal formée : on ignore l'expiration plutôt que casser le site.
+            }
+        }
+
+        return true;
     }
 
     /**
-     * Active/désactive la promo Pro gratuit (admin).
-     * Persistance en DB (survit aux déploiements) + invalidation du cache
-     * (effet immédiat, sans artisan ni déploiement).
+     * Date d'expiration (YYYY-MM-DD) de la promo Pro gratuit, ou null si sans limite.
      */
-    public function setPromoProFree(bool $active): void
+    public function getPromoProFreeUntil(): ?string
+    {
+        return Cache::rememberForever(self::PROMO_UNTIL_CACHE_KEY, function () {
+            try {
+                $setting = Setting::find(self::PROMO_UNTIL_SETTING_KEY);
+            } catch (\Throwable) {
+                return null;
+            }
+
+            if ($setting === null || trim((string) $setting->value) === '') {
+                return null;
+            }
+
+            return trim((string) $setting->value);
+        });
+    }
+
+    /**
+     * Active/désactive la promo Pro gratuit (admin), avec date d'expiration
+     * optionnelle (format YYYY-MM-DD, incluse jusqu'à 23:59:59).
+     */
+    public function setPromoProFree(bool $active, ?string $until = null, bool $updateUntil = false): void
     {
         Setting::updateOrCreate(
             ['key' => self::PROMO_SETTING_KEY],
             ['value' => $active ? '1' : '0']
         );
+
+        if ($updateUntil) {
+            $normalized = ($until !== null && trim($until) !== '')
+                ? Carbon::parse($until)->toDateString()
+                : '';
+
+            Setting::updateOrCreate(
+                ['key' => self::PROMO_UNTIL_SETTING_KEY],
+                ['value' => $normalized]
+            );
+            Cache::forget(self::PROMO_UNTIL_CACHE_KEY);
+        }
 
         Cache::forget(self::PROMO_CACHE_KEY);
         // La page tarification lit la promo via /reference-data (cache 24 h).
@@ -208,10 +290,17 @@ class SubscriptionService
     }
 
     /**
-     * Abonnement effectif en tenant compte de la promo (free traité comme pro).
+     * Abonnement effectif en tenant compte des privilèges admin (assimilés à
+     * premium) et de la promo (free traité comme pro).
      */
-    public function getEffectiveSubscription(?Profile $profile): string
+    public function getEffectiveSubscription(?Profile $profile, ?User $user = null): string
     {
+        $resolvedUser = $user ?? $profile?->user;
+
+        if ($resolvedUser?->is_admin) {
+            return 'premium';
+        }
+
         $base = $profile->subscription_type ?? 'free';
 
         if ($this->isPromoProFree() && $base === 'free') {
@@ -221,9 +310,9 @@ class SubscriptionService
         return $base;
     }
 
-    public function canReceiveNotifications(?Profile $profile): bool
+    public function canReceiveNotifications(?Profile $profile, ?User $user = null): bool
     {
-        return $this->getEffectiveSubscription($profile) !== 'free';
+        return $this->getEffectiveSubscription($profile, $user) !== 'free';
     }
 
     /**
@@ -241,9 +330,9 @@ class SubscriptionService
      * Pro     : in-app + Telegram si l'admin a activé `telegram_pro_enabled`.
      * Premium : in-app + email + telegram (toujours).
      */
-    public function allowedNotificationChannels(?Profile $profile): array
+    public function allowedNotificationChannels(?Profile $profile, ?User $user = null): array
     {
-        $effective = $this->getEffectiveSubscription($profile);
+        $effective = $this->getEffectiveSubscription($profile, $user);
 
         if ($effective === 'premium') {
             return [NotificationChannels::MAIL, NotificationChannels::DATABASE, NotificationChannels::TELEGRAM];
@@ -265,9 +354,9 @@ class SubscriptionService
         return max(1, (int) $this->setting('chat_digest_hours', 'CHAT_DIGEST_HOURS', 6));
     }
 
-    public function canViewDemandes(?Profile $profile): bool
+    public function canViewDemandes(?Profile $profile, ?User $user = null): bool
     {
-        return $this->getEffectiveSubscription($profile) !== 'free';
+        return $this->getEffectiveSubscription($profile, $user) !== 'free';
     }
 
     public function getNotificationDelayHours(): int
@@ -280,9 +369,9 @@ class SubscriptionService
      * Pro     : published_at <= now - délai.
      * Premium : null (aucun seuil).
      */
-    public function getDemandesVisibilityThreshold(?Profile $profile): ?Carbon
+    public function getDemandesVisibilityThreshold(?Profile $profile, ?User $user = null): ?Carbon
     {
-        if ($this->getEffectiveSubscription($profile) === 'pro') {
+        if ($this->getEffectiveSubscription($profile, $user) === 'pro') {
             return now()->subHours($this->getNotificationDelayHours());
         }
 
@@ -294,23 +383,41 @@ class SubscriptionService
         return (int) $this->setting('max_free_listings', 'MAX_FREE_LISTINGS', 25);
     }
 
+    /** Nombre maximum d'images par annonce (principale incluse) selon l'offre. */
+    public const MAX_LISTING_IMAGES = [
+        'free' => 2,
+        'pro' => 5,
+        'premium' => 10,
+    ];
+
+    /**
+     * Nombre maximum d'images par annonce (couverture principale incluse).
+     * Free : 2, Pro : 5, Premium : 10 (admin assimilé à premium).
+     */
+    public function getMaxListingImages(?Profile $profile, ?User $user = null): int
+    {
+        $effective = $this->getEffectiveSubscription($profile, $user);
+
+        return self::MAX_LISTING_IMAGES[$effective] ?? self::MAX_LISTING_IMAGES['free'];
+    }
+
     /**
      * Nombre maximum d'annonces actives. 0 = illimité.
      * Free est limité par MAX_FREE_LISTINGS (0 = illimité).
      * Pro / Premium = illimité.
      */
-    public function getMaxListings(?Profile $profile): int
+    public function getMaxListings(?Profile $profile, ?User $user = null): int
     {
-        if ($this->getEffectiveSubscription($profile) === 'free') {
+        if ($this->getEffectiveSubscription($profile, $user) === 'free') {
             return $this->getMaxFreeListings();
         }
 
         return 0;
     }
 
-    public function hasReachedListingLimit(?Profile $profile): bool
+    public function hasReachedListingLimit(?Profile $profile, ?User $user = null): bool
     {
-        $max = $this->getMaxListings($profile);
+        $max = $this->getMaxListings($profile, $user);
 
         if ($max <= 0) {
             return false;
@@ -377,15 +484,23 @@ class SubscriptionService
             ->orderByDesc('updated_at')
             ->get();
 
-        $deactivated = 0;
+        $deactivatedIds = [];
         if ($activeListings->count() > $maxFreeListings) {
             foreach ($activeListings->slice($maxFreeListings) as $listing) {
                 $listing->update(['status' => 'hidden']);
-                $deactivated++;
+                $deactivatedIds[] = $listing->id;
             }
+
+            Log::info('Annonces excédentaires masquées (limite Free).', [
+                'user_id' => $profile->user_id,
+                'max_free_listings' => $maxFreeListings,
+                'active_before' => $activeListings->count(),
+                'deactivated_count' => count($deactivatedIds),
+                'listing_ids' => $deactivatedIds,
+            ]);
         }
 
-        return $deactivated;
+        return count($deactivatedIds);
     }
 
     /**
@@ -403,7 +518,14 @@ class SubscriptionService
             throw new \RuntimeException('Profil introuvable pour cet utilisateur.');
         }
 
+        $previousType = $profile->subscription_type;
         $profile->update(['subscription_type' => $type]);
+
+        Log::info('Abonnement modifié manuellement par admin.', [
+            'user_id' => $user->id,
+            'previous_type' => $previousType,
+            'new_type' => $type,
+        ]);
 
         // Downgrade vers Free : purge immédiate des annonces excédentaires
         // (soft-desactivation). La limite 0 = illimité ne purge rien.
@@ -490,8 +612,22 @@ class SubscriptionService
         foreach ($activeProfiles as $profile) {
             $lastPayment = $this->getLatestPaidPayment($profile->user_id);
 
-            if (! $lastPayment || Carbon::parse($lastPayment->expires_at)->isPast()) {
+            // Un profil Pro/Premium sans paiement (ex: attribution manuelle admin)
+            // ou sans date d'expiration ne doit jamais être rétrogradé automatiquement.
+            if (! $lastPayment || ! $lastPayment->expires_at) {
+                continue;
+            }
+
+            if (Carbon::parse($lastPayment->expires_at)->isPast()) {
+                $previousType = $profile->subscription_type;
                 $profile->update(['subscription_type' => 'free']);
+
+                Log::info('Abonnement expiré : compte rétrogradé vers Free.', [
+                    'user_id' => $profile->user_id,
+                    'previous_type' => $previousType,
+                    'payment_id' => $lastPayment->id ?? null,
+                    'expires_at' => $lastPayment->expires_at,
+                ]);
             }
         }
 
@@ -500,7 +636,7 @@ class SubscriptionService
             $lastPayment = $this->getLatestPaidPayment($profile->user_id);
             $isGracePeriodOver = true;
 
-            if ($lastPayment) {
+            if ($lastPayment && $lastPayment->expires_at) {
                 $expiresAt = Carbon::parse($lastPayment->expires_at);
                 if ($expiresAt->copy()->addDays($gracePeriodDays)->isFuture()) {
                     $isGracePeriodOver = false;

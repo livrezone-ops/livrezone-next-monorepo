@@ -8,6 +8,8 @@ use App\Models\Category;
 use App\Services\BookAutocompleteService;
 use App\Services\BookCatalogueService;
 use App\Services\BookDetailService;
+use App\Services\BookScraperClientService;
+use App\Services\IsbnScanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
@@ -140,5 +142,93 @@ class BookController extends Controller
         });
 
         return response()->json(['data' => $books]);
+    }
+
+    /**
+     * Recherche externe de repli pour /annonces/create (utilisateurs authentifiés).
+     * N'écrit jamais dans la table `books` et ne révèle aucune source interne.
+     */
+    public function externalLookup(Request $request, BookScraperClientService $scraperClient)
+    {
+        $validated = $request->validate([
+            'isbn' => ['nullable', 'string', 'max:32'],
+            'title' => ['nullable', 'string', 'max:255'],
+            'author' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if (empty($validated['isbn']) && empty($validated['title'])) {
+            return response()->json([
+                'message' => 'Renseignez un ISBN ou un titre.',
+            ], 422);
+        }
+
+        try {
+            $result = $scraperClient->lookup(
+                $validated['isbn'] ?? null,
+                $validated['title'] ?? null,
+                $validated['author'] ?? null,
+                true
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'found' => false,
+                'message' => 'Recherche externe momentanément indisponible.',
+            ], 502);
+        }
+
+        $meta = $result['metadata'] ?? [];
+        $title = trim((string) ($meta['title'] ?? ''));
+        $subtitle = trim((string) ($meta['subtitle'] ?? ''));
+        $fullTitle = $title !== '' && $subtitle !== '' ? "{$title} : {$subtitle}" : $title;
+        $covers = collect((array) ($result['covers'] ?? []))
+            ->filter(fn ($c) => is_array($c) && ! empty($c['url']))
+            ->map(fn ($c) => [
+                'url' => (string) $c['url'],
+                'width' => isset($c['width']) ? (int) $c['width'] : null,
+                'height' => isset($c['height']) ? (int) $c['height'] : null,
+            ])
+            ->values()
+            ->all();
+        $bestCoverUrl = $covers[0]['url'] ?? null;
+
+        return response()->json([
+            'found' => (bool) ($result['found'] ?? false),
+            'metadata' => [
+                'isbn_13' => $meta['isbn_13'] ?? null,
+                'title' => $fullTitle !== '' ? $fullTitle : null,
+                'authors' => array_values((array) ($meta['authors'] ?? [])),
+                'publisher' => $meta['publisher'] ?? null,
+                'description' => $meta['description'] ?? null,
+                'language_id' => $meta['language_id'] ?? null,
+                'indicative_price' => $meta['indicative_price'] ?? null,
+            ],
+            'best_cover_url' => $bestCoverUrl,
+            'covers' => $covers,
+        ]);
+    }
+
+    /**
+     * Détection multi-ISBN depuis une photo (100 % local sans IA via book-scraper)
+     * + résolution catalogue/externe pour préremplissage simple ou bulk.
+     */
+    public function scanIsbn(Request $request, IsbnScanService $scanService)
+    {
+        $request->validate([
+            'image' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:12288'],
+        ]);
+
+        try {
+            return response()->json(
+                $scanService->scanAndResolve($request->file('image'))
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'message' => 'Erreur lors de la lecture photo ISBN : '.$e->getMessage(),
+            ], 502);
+        }
     }
 }

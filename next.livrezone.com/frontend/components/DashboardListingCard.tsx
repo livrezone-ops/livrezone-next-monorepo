@@ -2,8 +2,10 @@
 
 import React from "react";
 import Link from "next/link";
-import { BookOpen, Edit } from "lucide-react";
+import { BookOpen, Clock, Edit } from "lucide-react";
 import SmartCoverImage from "@/components/SmartCoverImage";
+import { formatMadPrice, hasValidDiscount } from "@/lib/price";
+import { formatPublishedAgo } from "@/lib/date";
 
 export interface DashboardListing {
   id: number;
@@ -28,6 +30,7 @@ export interface DashboardListing {
     id?: number;
     name_fr: string;
   } | null;
+  published_at?: string | null;
   created_at: string;
 }
 
@@ -58,6 +61,7 @@ export default function DashboardListingCard({
 }: DashboardListingCardProps) {
   const coverUrl = primaryCoverUrl(listing);
   const badge = statusBadge(listing);
+  const publishedLabel = formatPublishedAgo(listing.published_at, listing.created_at);
 
   return (
     <div
@@ -133,24 +137,30 @@ export default function DashboardListingCard({
               {listing.category.name_fr}
             </span>
           )}
+          {publishedLabel && (
+            <span className="inline-flex items-center gap-1 text-[10px] text-gray-400 mt-0.5">
+              <Clock className="w-3 h-3 shrink-0" />
+              <span>{publishedLabel}</span>
+            </span>
+          )}
         </div>
       </div>
 
       {/* Price & Actions */}
       <div className="flex items-center justify-between mt-auto">
         <div>
-          {listing.discount_price ? (
+          {hasValidDiscount(listing.price, listing.discount_price) ? (
             <div className="flex flex-col items-end">
               <span className="text-[10px] text-gray-400 line-through block leading-none mb-0.5">
-                {Number(listing.price).toFixed(2)}
+                {formatMadPrice(listing.price)}
               </span>
               <span className="font-extrabold text-[#6D28D9] text-base">
-                {Number(listing.discount_price).toFixed(2)} MAD
+                {formatMadPrice(listing.discount_price)} MAD
               </span>
             </div>
           ) : (
             <span className="font-extrabold text-gray-950 text-base">
-              {Number(listing.price).toFixed(2)} MAD
+              {formatMadPrice(listing.price)} MAD
             </span>
           )}
         </div>

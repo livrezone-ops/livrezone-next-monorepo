@@ -35,9 +35,11 @@ class ListingValidationService
                 $book = Book::where('isbn_13', $listing->isbn_13)->first();
             }
 
-            // Vérification de la couverture uploadée
+            // Vérification de la couverture uploadée ou d'images galerie réelles
             $cover = $listing->cover_path ?? '';
-            if (Listing::isUserUploadedCover($cover) || str_starts_with($cover, 'covers/users/')) {
+            if (Listing::isUserUploadedCover($cover)
+                || str_starts_with($cover, 'covers/users/')
+                || $listing->images()->exists()) {
                 return 'pending_admin';
             }
 

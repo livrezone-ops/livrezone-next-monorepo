@@ -1,13 +1,19 @@
 <?php
 
+use App\Http\Controllers\Api\AdminBookController;
 use App\Http\Controllers\Api\AdminController;
+use App\Http\Controllers\Api\AdminEbookController;
 use App\Http\Controllers\Api\AdminReferralController;
+use App\Http\Controllers\Api\AdminSecurityController;
+use App\Http\Controllers\Api\AdminStatsController;
 use App\Http\Controllers\Api\Auth\AuthController;
+use App\Http\Controllers\Api\Auth\MobileAuthController;
 use App\Http\Controllers\Api\Auth\SocialAuthController;
 use App\Http\Controllers\Api\BookController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\EbookController;
 use App\Http\Controllers\Api\HeroController;
 use App\Http\Controllers\Api\LibraryController;
 use App\Http\Controllers\Api\ListingController;
@@ -20,6 +26,7 @@ use App\Http\Controllers\Api\ReferenceDataController;
 use App\Http\Controllers\Api\ReferralController;
 use App\Http\Controllers\Api\SitemapController;
 use App\Http\Controllers\Api\TelegramWebhookController;
+use App\Http\Controllers\Api\WhatsAppWebhookController;
 use App\Http\Controllers\Api\WishlistController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -37,6 +44,9 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 
 // Webhook Telegram public (liaison via /start <token>)
 Route::post('/telegram/webhook', [TelegramWebhookController::class, 'handle']);
+
+// Webhook WhatsApp (passerelle Evolution API)
+Route::post('/whatsapp/webhook', [WhatsAppWebhookController::class, 'handle']);
 
 Route::prefix('auth')->group(function () {
     Route::get('/redirect/{provider}', [SocialAuthController::class, 'redirect']);
@@ -60,8 +70,17 @@ Route::prefix('auth')->group(function () {
     Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 });
 
+// Authentification mobile (Bearer Token Sanctum, indépendante des cookies web)
+Route::prefix('mobile/auth')->group(function () {
+    Route::post('/login', [MobileAuthController::class, 'login'])->middleware('throttle:auth');
+    Route::get('/google/redirect', [MobileAuthController::class, 'googleRedirect']);
+    Route::post('/logout', [MobileAuthController::class, 'logout'])->middleware('auth:sanctum');
+});
+
 // Parrainage — visite entrante (le front appelle au chargement de la landing
 // avec ?ref=CODE) : pose le cookie d'attribution + compte la visite unique.
+// /referral/visit : alias neutre pour éviter les faux positifs d'adblockers sur « /track ».
+Route::post('/referral/visit', [ReferralController::class, 'track'])->middleware('throttle:60,1');
 Route::post('/referral/track', [ReferralController::class, 'track'])->middleware('throttle:60,1');
 // Parrainage — infos publiques du programme (page marketing).
 Route::get('/referral/summary', [ReferralController::class, 'summary']);
@@ -70,6 +89,8 @@ Route::get('/referral/summary', [ReferralController::class, 'summary']);
 Route::middleware('auth:sanctum')->prefix('referral')->group(function () {
     Route::get('/me', [ReferralController::class, 'me']);
     Route::get('/grants', [ReferralController::class, 'grants']);
+    // Échange explicite d'une récompense (consomme le solde de parrainages).
+    Route::post('/rewards/{reward}/redeem', [ReferralController::class, 'redeem'])->middleware('throttle:15,1');
     // Adresse de livraison d'une récompense physique (livre, cadeau).
     Route::post('/grants/{grant}/claim', [ReferralController::class, 'claim']);
     // Téléchargement d'un ebook gagné (3 max).
@@ -80,6 +101,7 @@ Route::middleware('auth:sanctum')->prefix('dashboard')->group(function () {
     Route::get('/listings', [DashboardController::class, 'index']);
     Route::post('/listings/bulk-status', [DashboardController::class, 'bulkUpdateStatus']);
     Route::post('/listings/bulk-discount', [DashboardController::class, 'bulkApplyDiscount']);
+    Route::post('/listings/bulk', [ListingManagerController::class, 'bulkStore']);
     Route::get('/listings/{listing}', [ListingManagerController::class, 'show']);
     Route::post('/listings', [ListingManagerController::class, 'store']);
     Route::post('/listings/{listing}', [ListingManagerController::class, 'update']);
@@ -148,15 +170,20 @@ Route::middleware('auth:sanctum')->post('/profiles/{nickname}/ratings', [Profile
 Route::get('/reference-data', [ReferenceDataController::class, 'index']);
 
 // Public Books Catalogue Routes
+Route::middleware('throttle:autocomplete')->get('/books/autocomplete', [BookController::class, 'autocomplete']);
+
+// Recherche externe silencieuse pour /annonces/create (auth requise, aucun impact sur `books`, sans exposer les sources)
+Route::middleware(['auth:sanctum', 'throttle:15,1'])->post('/books/external-lookup', [BookController::class, 'externalLookup']);
+// Reconnaissance photo multi-ISBN (100 % local sans IA via book-scraper)
+Route::middleware(['auth:sanctum', 'throttle:20,1'])->post('/books/scan-isbn', [BookController::class, 'scanIsbn']);
+
 Route::middleware('throttle:catalogue')->group(function () {
     Route::get('/books', [BookController::class, 'publicSearch']);
+    Route::get('/books/search', [BookController::class, 'searchByIsbn']);
     // Livres similaires (maillage interne SEO, 06/09) — 2 segments, sans
     // conflit avec les catch-all /books/{idOrIsbn}.
     Route::get('/books/{book}/related', [BookController::class, 'related']);
-    Route::get('/books/autocomplete', [BookController::class, 'autocomplete']);
     Route::get('/books/{idOrIsbn}', [BookController::class, 'show']);
-    Route::get('/books/search', [BookController::class, 'searchByIsbn']);
-    Route::get('/books/{identifier}', [BookController::class, 'show']);
 });
 
 // Sitemaps XML (SEO catalogue 06/09) — consommés par le serveur Next, throttle
@@ -191,8 +218,18 @@ Route::middleware('auth:sanctum')->prefix('cart')->group(function () {
 // Public Hero messages (homepage)
 Route::get('/hero-messages', [HeroController::class, 'index']);
 
+// Public Free Ebooks (libres de droit)
+Route::prefix('ebooks')->group(function () {
+    Route::get('/', [EbookController::class, 'index']);
+    Route::get('/{slug}', [EbookController::class, 'show']);
+    Route::get('/{slug}/download', [EbookController::class, 'download']);
+});
+
 // Admin - Users & Listings management
 Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
+    Route::get('/stats', [AdminStatsController::class, 'index']);
+    Route::get('/security', [AdminSecurityController::class, 'index']);
+    Route::get('/security/export', [AdminSecurityController::class, 'export']);
     Route::get('/users', [AdminController::class, 'users']);
     // Fiche détaillée d'un utilisateur (déclarée avant les routes /users/{user}/...).
     Route::get('/users/{user}', [AdminController::class, 'showUser']);
@@ -252,6 +289,30 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::post('/referral/blacklists/{blacklist}/delete', [AdminReferralController::class, 'destroyBlacklist']);
     Route::get('/referral/visits', [AdminReferralController::class, 'visits']);
     Route::get('/referral/signups', [AdminReferralController::class, 'signups']);
+
+    // Ebooks gratuits (scan dossier storage/app/ebooks + couvertures).
+    // Convention WAF : POST pour mutations.
+    Route::get('/ebooks', [AdminEbookController::class, 'index']);
+    Route::post('/ebooks/scan', [AdminEbookController::class, 'scan']);
+    Route::post('/ebooks/upload', [AdminEbookController::class, 'upload']);
+    Route::get('/ebooks/{ebook}/pdf', [AdminEbookController::class, 'streamPdf']);
+    Route::post('/ebooks/{ebook}', [AdminEbookController::class, 'update']);
+    Route::post('/ebooks/{ebook}/cover', [AdminEbookController::class, 'uploadCover']);
+    Route::post('/ebooks/{ebook}/delete', [AdminEbookController::class, 'destroy']);
+
+    // Catalogue Livres (books manage + scraper Python + classification IA).
+    // Routes statiques déclarées avant /books/{book}. Convention WAF : POST pour mutations.
+    Route::get('/books', [AdminBookController::class, 'index']);
+    Route::post('/books', [AdminBookController::class, 'store']);
+    Route::get('/books/scraper/settings', [AdminBookController::class, 'scraperSettings']);
+    Route::post('/books/scraper/settings', [AdminBookController::class, 'updateScraperSettings']);
+    Route::post('/books/lookup', [AdminBookController::class, 'lookup']);
+    Route::post('/books/classify', [AdminBookController::class, 'classify']);
+    Route::get('/books/{book}', [AdminBookController::class, 'show']);
+    Route::post('/books/{book}', [AdminBookController::class, 'update']);
+    Route::post('/books/{book}/covers', [AdminBookController::class, 'searchCovers']);
+    Route::post('/books/{book}/cover', [AdminBookController::class, 'uploadCover']);
+    Route::post('/books/{book}/attach-listings', [AdminBookController::class, 'attachListings']);
 });
 Route::middleware('auth:sanctum')->prefix('chat')->group(function () {
     Route::get('/threads', [ChatController::class, 'index']);
@@ -260,6 +321,7 @@ Route::middleware('auth:sanctum')->prefix('chat')->group(function () {
     Route::post('/threads/{thread}/messages', [ChatController::class, 'sendMessage']);
     Route::post('/threads/{thread}/messages/{message}/update', [ChatController::class, 'updateMessage']);
     Route::post('/threads/{thread}/messages/{message}/delete', [ChatController::class, 'destroyMessage']);
+    Route::post('/threads/{thread}/pin', [ChatController::class, 'togglePin']);
     Route::post('/threads/{thread}/delete', [ChatController::class, 'destroy']);
     Route::post('/threads/{thread}/read', [ChatController::class, 'markRead']);
 });

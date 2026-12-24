@@ -60,8 +60,9 @@ class ChatController extends Controller
                 ] : null,
                 'last_message_at' => $thread->last_message_at?->toISOString(),
                 'unread_count' => (int) $thread->unread_count,
+                'is_pinned' => $thread->isPinnedFor($userId),
             ];
-        });
+        })->sortByDesc('is_pinned')->values();
 
         $totalUnread = $data->sum('unread_count');
 
@@ -125,6 +126,7 @@ class ChatController extends Controller
         return response()->json([
             'data' => [
                 'id' => $thread->id,
+                'is_pinned' => $thread->isPinnedFor($request->user()->id),
                 'other_user' => [
                     'id' => $other->id,
                     'nickname' => $other->profile?->nickname ?? 'utilisateur-'.$other->id,
@@ -247,6 +249,24 @@ class ChatController extends Controller
         }
 
         return response()->json(['message' => 'Message supprimé.']);
+    }
+
+    /**
+     * POST /api/chat/threads/{thread}/pin
+     * Épingle ou désépingle la conversation pour l'utilisateur connecté uniquement.
+     */
+    public function togglePin(Request $request, ChatThread $thread): JsonResponse
+    {
+        if (! $request->user()->can('participate', $thread)) {
+            return response()->json(['message' => 'Accès refusé.'], 403);
+        }
+
+        $isPinned = $thread->togglePinnedFor($request->user()->id);
+
+        return response()->json([
+            'is_pinned' => $isPinned,
+            'message' => $isPinned ? 'Conversation épinglée.' : 'Conversation désépinglée.',
+        ]);
     }
 
     /**

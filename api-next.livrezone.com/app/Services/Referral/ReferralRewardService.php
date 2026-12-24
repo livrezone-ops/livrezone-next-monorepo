@@ -11,11 +11,14 @@ use App\Models\ReferralRewardGrant;
 use App\Models\ReferralSignup;
 use App\Models\ReferralVisit;
 use App\Models\User;
+use App\Notifications\ReferralRewardEligible;
 use App\Notifications\ReferralRewardUnlocked;
 use App\Services\SubscriptionService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Évaluation des paliers et livraison des récompenses.
@@ -97,8 +100,17 @@ class ReferralRewardService
     }
 
     /**
-     * Évalue tous les paliers actifs pour un parrain et crédite ceux atteints.
-     * Idempotent : rejouable sans double crédit.
+     * Solde de parrainages disponibles (total validé − parrainages déjà consommés).
+     */
+    public function availableSignups(Profile $profile): int
+    {
+        return max(0, (int) $profile->referral_signups_count - (int) $profile->referral_signups_spent);
+    }
+
+    /**
+     * Vérifie les paliers désormais éligibles pour un parrain et le notifie
+     * (une seule fois par palier). Aucune attribution automatique : le parrain
+     * choisit lui-même quand et quelle récompense échanger via redeem().
      */
     public function evaluate(User $parrain): array
     {
@@ -107,90 +119,191 @@ class ReferralRewardService
             return [];
         }
 
-        $granted = [];
+        $eligible = [];
+        $availableSignups = $this->availableSignups($profile);
+        $visits = (int) $profile->referral_shares_count;
 
-        DB::transaction(function () use ($parrain, $profile, &$granted) {
-            // Verrou du parrain (sa ligne profiles) : deux évaluations
-            // concurrentes se sérialisent ici.
-            $locked = Profile::where('id', $profile->id)->lockForUpdate()->first();
-            $profile->setRawAttributes($locked->getAttributes());
+        $existingRewardIds = ReferralRewardGrant::where('user_id', $parrain->id)
+            ->where('status', '!=', ReferralRewardGrant::STATUS_CANCELLED)
+            ->pluck('reward_id')
+            ->countBy();
 
-            // Cap mensuel de récompenses (les paliers à 1 inscription sont
-            // exemptés pour ne jamais bloquer l'activation du programme). Le
-            // cap est appliqué aussi PENDANT une évaluation qui débloquerait
-            // plusieurs paliers d'un coup.
+        foreach (ReferralReward::active()->get() as $reward) {
+            $current = $reward->condition_type === 'visits' ? $visits : $availableSignups;
+            if ($reward->threshold_value <= 0 || $current < $reward->threshold_value) {
+                continue;
+            }
+
+            $already = $existingRewardIds[$reward->id] ?? 0;
+            if ((! $reward->repeatable && $already > 0)
+                || ($reward->max_grants_per_user !== null && $already >= $reward->max_grants_per_user)) {
+                continue;
+            }
+
+            $eligible[] = $reward;
+
+            // Notification in-app une seule fois par palier (évite le spam à chaque inscrit).
+            if (Cache::add("referral.eligible_notif.{$parrain->id}.{$reward->id}", true, now()->addDays(90))) {
+                $parrain->notify(new ReferralRewardEligible($reward));
+            }
+        }
+
+        return $eligible;
+    }
+
+    /**
+     * Échange explicite d'une récompense par le parrain : vérifie le solde
+     * disponible sous verrou pessimiste, déduit les parrainages requis, puis
+     * crée le grant et livre immédiatement (coupon frais 30 j ou jours Premium).
+     */
+    public function redeem(User $parrain, ReferralReward $reward): ReferralRewardGrant
+    {
+        if (! $this->settings->isEnabled()) {
+            throw ValidationException::withMessages([
+                'reward' => 'Le programme de parrainage est actuellement en pause.',
+            ]);
+        }
+
+        if (! $reward->is_active || $reward->threshold_value <= 0) {
+            throw ValidationException::withMessages([
+                'reward' => 'Cette récompense n\'est pas disponible.',
+            ]);
+        }
+
+        $profile = $parrain->profile;
+        if (! $profile) {
+            throw ValidationException::withMessages([
+                'reward' => 'Profil introuvable.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($parrain, $profile, $reward) {
+            // Verrou du parrain : empêche toute double dépense concurrente.
+            $locked = Profile::where('id', $profile->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->isReferralBlocked()) {
+                throw ValidationException::withMessages([
+                    'reward' => 'Votre accès au programme de parrainage est temporairement suspendu.',
+                ]);
+            }
+
             $maxPerMonth = $this->settings->maxRewardsPerMonth();
-            $monthlyCount = 0;
-            if ($maxPerMonth > 0) {
+            if ($maxPerMonth > 0 && $reward->threshold_value > 1) {
                 $monthlyCount = ReferralRewardGrant::where('user_id', $parrain->id)
+                    ->where('status', '!=', ReferralRewardGrant::STATUS_CANCELLED)
                     ->where('granted_at', '>=', now()->startOfMonth())
                     ->whereHas('reward', fn ($q) => $q->where('threshold_value', '>', 1))
                     ->count();
+
+                if ($monthlyCount >= $maxPerMonth) {
+                    throw ValidationException::withMessages([
+                        'reward' => "Limite mensuelle atteinte ({$maxPerMonth} récompenses/mois).",
+                    ]);
+                }
             }
 
-            $existingRewardIds = ReferralRewardGrant::where('user_id', $parrain->id)
+            $already = ReferralRewardGrant::where('user_id', $parrain->id)
+                ->where('reward_id', $reward->id)
                 ->where('status', '!=', ReferralRewardGrant::STATUS_CANCELLED)
-                ->pluck('reward_id')
-                ->countBy();
+                ->count();
 
-            foreach (ReferralReward::active()->get() as $reward) {
-                $current = $reward->condition_type === 'visits'
-                    ? (int) $profile->referral_shares_count
-                    : (int) $profile->referral_signups_count;
+            if (! $reward->repeatable && $already > 0) {
+                throw ValidationException::withMessages([
+                    'reward' => 'Vous avez déjà utilisé cette récompense.',
+                ]);
+            }
 
-                if ($reward->threshold_value <= 0 || $current < $reward->threshold_value) {
-                    continue;
+            if ($reward->max_grants_per_user !== null && $already >= $reward->max_grants_per_user) {
+                throw ValidationException::withMessages([
+                    'reward' => 'Vous avez atteint la limite pour cette récompense.',
+                ]);
+            }
+
+            $costSignups = 0;
+            if ($reward->condition_type === 'visits') {
+                $visits = (int) $locked->referral_shares_count;
+                if ($visits < $reward->threshold_value) {
+                    throw ValidationException::withMessages([
+                        'reward' => "Visites insuffisantes : {$visits} visite(s), {$reward->threshold_value} requises.",
+                    ]);
                 }
-
-                if ($maxPerMonth > 0 && $reward->threshold_value > 1
-                    && $monthlyCount >= $maxPerMonth) {
-                    $this->tracking->notifyAdminOncePerDay(
-                        'referral.cap.rewards.'.$parrain->id,
-                        "🚧 Parrainage : {$parrain->name} (user #{$parrain->id}) a atteint la limite de "
-                        ."{$maxPerMonth} récompenses ce mois-ci. Paliers suivants mis en attente."
-                    );
-
-                    break;
+            } else {
+                $available = $this->availableSignups($locked);
+                if ($available < $reward->threshold_value) {
+                    throw ValidationException::withMessages([
+                        'reward' => "Solde insuffisant : {$available} parrainage(s) disponible(s), {$reward->threshold_value} requis.",
+                    ]);
                 }
+                $costSignups = (int) $reward->threshold_value;
+                $locked->forceFill([
+                    'referral_signups_spent' => (int) $locked->referral_signups_spent + $costSignups,
+                ])->save();
+            }
 
-                $already = $existingRewardIds[$reward->id] ?? 0;
+            $parrain->setRelation('profile', $locked);
 
-                if ($reward->repeatable) {
-                    // Accordé à chaque multiple du seuil atteint.
-                    $expected = intdiv($current, $reward->threshold_value);
-                    if ($already >= $expected) {
-                        continue;
+            return $this->grantReward($reward, $parrain, null, $costSignups);
+        });
+    }
+
+    /**
+     * Annule un grant (admin) : désactive le coupon associé s'il n'a pas été
+     * consommé, refuse l'annulation automatique si le coupon a déjà servi,
+     * et recrédite les parrainages consommés au solde disponible.
+     */
+    public function cancelGrant(ReferralRewardGrant $grant, ?string $reason = null): ReferralRewardGrant
+    {
+        return DB::transaction(function () use ($grant, $reason) {
+            $lockedGrant = ReferralRewardGrant::where('id', $grant->id)->lockForUpdate()->firstOrFail();
+            if ($lockedGrant->status === ReferralRewardGrant::STATUS_CANCELLED) {
+                return $lockedGrant;
+            }
+
+            $delivery = $lockedGrant->delivery ?? [];
+            if (! empty($delivery['discount_code_id'])) {
+                $coupon = DiscountCode::where('id', $delivery['discount_code_id'])->lockForUpdate()->first();
+                if ($coupon) {
+                    if ($coupon->times_used > 0) {
+                        throw ValidationException::withMessages([
+                            'grant' => 'Le coupon associé a déjà été utilisé : impossible d\'annuler et recréditer automatiquement.',
+                        ]);
                     }
-                } elseif ($already > 0) {
-                    continue;
-                }
-
-                if ($reward->max_grants_per_user !== null && $already >= $reward->max_grants_per_user) {
-                    continue;
-                }
-
-                $grant = $this->grantReward($reward, $parrain);
-                if ($grant !== null) {
-                    $granted[] = $grant;
-                    if ($reward->threshold_value > 1) {
-                        $monthlyCount++;
-                    }
+                    $coupon->update(['is_active' => false]);
                 }
             }
-        });
 
-        return $granted;
+            $delivery['cancel_reason'] = $reason;
+            $lockedGrant->update([
+                'status' => ReferralRewardGrant::STATUS_CANCELLED,
+                'delivery' => $delivery,
+            ]);
+
+            if ((int) $lockedGrant->signups_spent > 0) {
+                $profile = Profile::where('user_id', $lockedGrant->user_id)->lockForUpdate()->first();
+                if ($profile) {
+                    $newSpent = max(0, (int) $profile->referral_signups_spent - (int) $lockedGrant->signups_spent);
+                    $profile->forceFill(['referral_signups_spent' => $newSpent])->save();
+                }
+            }
+
+            return $lockedGrant->fresh();
+        });
     }
 
     /**
      * Crédite un palier : ledger + livraison selon le type + notifications.
      */
-    public function grantReward(ReferralReward $reward, User $parrain, ?ReferralSignup $signup = null): ?ReferralRewardGrant
-    {
+    public function grantReward(
+        ReferralReward $reward,
+        User $parrain,
+        ?ReferralSignup $signup = null,
+        int $signupsSpent = 0,
+    ): ?ReferralRewardGrant {
         $grant = ReferralRewardGrant::create([
             'reward_id' => $reward->id,
             'user_id' => $parrain->id,
             'signup_id' => $signup?->id,
+            'signups_spent' => $signupsSpent,
             'status' => ReferralRewardGrant::STATUS_GRANTED,
             'granted_at' => now(),
         ]);
@@ -219,10 +332,23 @@ class ReferralRewardService
 
         return match ($reward->reward_type) {
             'pro_days' => $this->deliverProDays($reward, $user, $grant, (int) ($payload['days'] ?? 0)),
+            'premium_days' => $this->deliverPremiumDays($reward, $user, $grant, (int) ($payload['days'] ?? 0)),
             'percent_discount' => $this->deliverCoupon(
-                $user, $grant, 'percent', (float) ($payload['percent'] ?? 0)
+                $user,
+                $grant,
+                'percent',
+                (float) ($payload['percent'] ?? 0),
+                in_array($payload['scope'] ?? null, ['monthly', 'semiannual', 'yearly'], true) ? $payload['scope'] : null,
+                in_array($payload['plan'] ?? null, ['pro', 'premium'], true) ? $payload['plan'] : null,
             ),
-            'coupon' => $this->deliverCoupon($user, $grant, 'fixed', (float) ($payload['amount'] ?? 0)),
+            'coupon' => $this->deliverCoupon(
+                $user,
+                $grant,
+                'fixed',
+                (float) ($payload['amount'] ?? 0),
+                in_array($payload['scope'] ?? null, ['monthly', 'semiannual', 'yearly'], true) ? $payload['scope'] : null,
+                in_array($payload['plan'] ?? null, ['pro', 'premium'], true) ? $payload['plan'] : null,
+            ),
             'ebook', 'premium_ebook' => [
                 'title' => $payload['title'] ?? $reward->name,
                 'file_path' => $payload['file_path'] ?? null,
@@ -242,6 +368,16 @@ class ReferralRewardService
      * déclassé : conversion en coupon de valeur équivalente.
      */
     public function grantProDays(User $user, int $days, string $transactionId): array
+    {
+        return $this->grantSubscriptionDays($user, $days, $transactionId, 'pro');
+    }
+
+    public function grantPremiumDays(User $user, int $days, string $transactionId): array
+    {
+        return $this->grantSubscriptionDays($user, $days, $transactionId, 'premium');
+    }
+
+    private function grantSubscriptionDays(User $user, int $days, string $transactionId, string $targetType): array
     {
         if ($days <= 0) {
             return ['days' => 0];
@@ -276,7 +412,7 @@ class ReferralRewardService
         }
         $isPremium = $profile->subscription_type === 'premium';
 
-        if ($isPremium) {
+        if ($targetType === 'pro' && $isPremium) {
             // Pas de déclassement premium → Pro : équivalent en coupon
             // (jours × prix journalier du Pro, via SubscriptionService).
             $proPrice = (float) app(SubscriptionService::class)->getProPrice();
@@ -303,16 +439,16 @@ class ReferralRewardService
                 'amount' => 0,
                 'payment_method' => 'referral',
                 'transaction_id' => $transactionId,
-                'subscription_type' => 'pro',
+                'subscription_type' => $targetType,
                 'status' => 'paid',
                 'paid_at' => now(),
                 'expires_at' => $expiresAt,
             ]);
 
-            $profile->update(['subscription_type' => 'pro']);
+            $profile->update(['subscription_type' => $targetType]);
         }
 
-        return ['days' => $days, 'expires_at' => $expiresAt->toIso8601String()];
+        return ['days' => $days, 'subscription_type' => $targetType, 'expires_at' => $expiresAt->toIso8601String()];
     }
 
     private function deliverProDays(ReferralReward $reward, User $user, ReferralRewardGrant $grant, int $days): array
@@ -324,29 +460,61 @@ class ReferralRewardService
         return $this->grantProDays($user, $days, "referral-grant-{$grant->id}");
     }
 
+    private function deliverPremiumDays(ReferralReward $reward, User $user, ReferralRewardGrant $grant, int $days): array
+    {
+        if ($days <= 0) {
+            return ['days' => 0, 'error' => 'payload.days manquant'];
+        }
+
+        return $this->grantPremiumDays($user, $days, "referral-grant-{$grant->id}");
+    }
+
     /**
      * Génère un DiscountCode unique lié au parrain — consommé tel quel par le
-     * checkout existant (types 'percent' / 'fixed').
+     * checkout existant (types 'percent' / 'fixed', période et plan optionnels).
      */
-    private function deliverCoupon(User $user, ReferralRewardGrant $grant, string $type, float $value): array
-    {
+    private function deliverCoupon(
+        User $user,
+        ReferralRewardGrant $grant,
+        string $type,
+        float $value,
+        ?string $period = null,
+        ?string $subscriptionType = null,
+    ): array {
         if ($value <= 0) {
             return ['error' => 'payload invalide'];
         }
 
-        $discountCode = $this->createCoupon($user, $type, $value, "PARRAIN-{$grant->id}-".Str::upper(Str::random(4)));
+        $discountCode = $this->createCoupon(
+            $user,
+            $type,
+            $value,
+            "PARRAIN-{$grant->id}-".Str::upper(Str::random(4)),
+            $period,
+            $subscriptionType,
+        );
 
         return [
             'code' => $discountCode->code,
             'discount_code_id' => $discountCode->id,
+            'period' => $discountCode->period,
+            'subscription_type' => $discountCode->subscription_type,
             'expires_at' => $discountCode->expires_at?->toIso8601String(),
         ];
     }
 
-    private function createCoupon(User $user, string $type, float $value, string $codePrefix): DiscountCode
-    {
+    private function createCoupon(
+        User $user,
+        string $type,
+        float $value,
+        string $codePrefix,
+        ?string $period = null,
+        ?string $subscriptionType = null,
+    ): DiscountCode {
         // Idempotence : si un code a déjà été généré pour ce préfixe (rejeu), on le retrouve.
-        $existing = DiscountCode::where('code', 'like', $codePrefix.'%')->first();
+        $existing = DiscountCode::where('code', 'like', $codePrefix.'%')
+            ->where('user_id', $user->id)
+            ->first();
         if ($existing) {
             return $existing;
         }
@@ -355,6 +523,9 @@ class ReferralRewardService
             'code' => Str::limit($codePrefix, 28, ''),
             'type' => $type,
             'value' => $value,
+            'period' => $period,
+            'subscription_type' => $subscriptionType,
+            'user_id' => $user->id,
             'is_active' => true,
             'expires_at' => now()->addDays(30),
             'max_uses' => 1,
@@ -380,13 +551,28 @@ class ReferralRewardService
             ]);
         }
 
-        $signups = (int) $profile->referral_signups_count;
+        $signupsTotal = (int) $profile->referral_signups_count;
+        $signupsSpent = (int) $profile->referral_signups_spent;
+        $signupsAvailable = $this->availableSignups($profile);
         $visits = (int) $profile->referral_shares_count;
+        $enabled = $this->settings->isEnabled();
+        $blocked = $profile->isReferralBlocked();
 
-        $rewards = ReferralReward::active()->get()->map(function (ReferralReward $reward) use ($signups, $visits) {
-            $current = $reward->condition_type === 'visits' ? $visits : $signups;
+        $grantsByReward = $profile->referralRewardGrants()
+            ->where('status', '!=', ReferralRewardGrant::STATUS_CANCELLED)
+            ->pluck('reward_id')
+            ->countBy();
+
+        $rewards = ReferralReward::active()->get()->map(function (ReferralReward $reward) use (
+            $signupsAvailable, $visits, $grantsByReward, $enabled, $blocked
+        ) {
+            $current = $reward->condition_type === 'visits' ? $visits : $signupsAvailable;
             $target = max(1, $reward->threshold_value);
             $percent = (int) min(100, floor($current / $target * 100));
+            $grantsCount = (int) ($grantsByReward[$reward->id] ?? 0);
+            $alreadyRedeemed = (! $reward->repeatable && $grantsCount > 0)
+                || ($reward->max_grants_per_user !== null && $grantsCount >= $reward->max_grants_per_user);
+            $canRedeem = $enabled && ! $blocked && ! $alreadyRedeemed && $current >= $reward->threshold_value;
 
             return [
                 'id' => $reward->id,
@@ -398,13 +584,16 @@ class ReferralRewardService
                 'reward_type' => $reward->reward_type,
                 'reward_label' => $reward->rewardLabel(),
                 'repeatable' => $reward->repeatable,
+                'grants_count' => $grantsCount,
+                'already_redeemed' => $alreadyRedeemed,
+                'can_redeem' => $canRedeem,
                 'progress' => [
                     'current' => min($current, $target),
                     'target' => $target,
-                    'percent' => $percent,
-                    'remaining' => max(0, $reward->threshold_value - $current),
+                    'percent' => $alreadyRedeemed ? 100 : $percent,
+                    'remaining' => $alreadyRedeemed ? 0 : max(0, $reward->threshold_value - $current),
                 ],
-                'unlocked' => $current >= $reward->threshold_value,
+                'unlocked' => $alreadyRedeemed,
             ];
         })->values();
 
@@ -417,6 +606,7 @@ class ReferralRewardService
                 'reward_name' => $grant->reward?->name,
                 'reward_label' => $grant->reward?->rewardLabel(),
                 'reward_type' => $grant->reward?->reward_type,
+                'signups_spent' => (int) $grant->signups_spent,
                 'status' => $grant->status,
                 'granted_at' => $grant->granted_at?->toIso8601String(),
                 'delivered_at' => $grant->delivered_at?->toIso8601String(),
@@ -426,10 +616,13 @@ class ReferralRewardService
         return [
             'referral_code' => $profile->referralCode(),
             'referral_link' => $profile->referralLink(),
-            'enabled' => $this->settings->isEnabled(),
+            'enabled' => $enabled,
             'stats' => [
                 'shares' => $visits,
-                'signups' => $signups,
+                'signups' => $signupsTotal,
+                'signups_total' => $signupsTotal,
+                'signups_spent' => $signupsSpent,
+                'signups_available' => $signupsAvailable,
                 'rewards_count' => $profile->referralRewardGrants()
                     ->where('status', '!=', ReferralRewardGrant::STATUS_CANCELLED)->count(),
             ],

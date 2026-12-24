@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { useCommerce } from "@/lib/commerce-store";
 import CartCard from "@/components/CartCard";
+import { effectivePrice, formatMadPrice } from "@/lib/price";
+import { trackEvent } from "@/lib/analytics";
 
 function cleanPhone(raw?: string | null): string {
   let phone = (raw || "").replace(/[^0-9]/g, "");
@@ -20,12 +22,6 @@ function cleanPhone(raw?: string | null): string {
 
 export default function CartPage() {
   const { cartSellers, cartCount, isAuthenticated } = useCommerce();
-
-  const formatPrice = (val: number) =>
-    new Intl.NumberFormat("fr-FR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(val);
 
   const total = cartSellers.reduce((s, g) => s + g.subtotal, 0);
 
@@ -87,13 +83,13 @@ export default function CartPage() {
                 group.items
                   .map(
                     (i) =>
-                      `- ${i.listing.title} x${i.quantity} = ${formatPrice(
-                        Number(i.listing.discountPrice ?? i.listing.price ?? 0) *
+                      `- ${i.listing.title} x${i.quantity} = ${formatMadPrice(
+                        effectivePrice(i.listing.price, i.listing.discountPrice) *
                           i.quantity
                       )} MAD`
                   )
                   .join("\n") +
-                `\n\nTotal : ${formatPrice(group.subtotal)} MAD`
+                `\n\nTotal : ${formatMadPrice(group.subtotal)} MAD`
             );
             const waUrl = sellerPhone
               ? `https://wa.me/${sellerPhone}?text=${waMessage}`
@@ -131,6 +127,12 @@ export default function CartPage() {
                       href={waUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() =>
+                        trackEvent("contact-whatsapp", {
+                          context: "cart",
+                          seller: group.seller?.nickname || undefined,
+                        })
+                      }
                       className="inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shadow-sm"
                       style={{ backgroundColor: "#25D366", color: "#fff" }}
                     >
@@ -145,7 +147,7 @@ export default function CartPage() {
                   <span className="sm:ml-auto text-[13px] font-bold text-gray-900">
                     Sous-total :{" "}
                     <span className="font-black">
-                      {formatPrice(group.subtotal)} MAD
+                      {formatMadPrice(group.subtotal)} MAD
                     </span>
                   </span>
                 </div>
@@ -164,7 +166,7 @@ export default function CartPage() {
             </div>
             <div className="flex justify-between text-[13px] font-bold text-gray-900 mb-2">
               <span>Total</span>
-              <span>{formatPrice(total)} MAD</span>
+              <span>{formatMadPrice(total)} MAD</span>
             </div>
             <p className="text-[11px] text-gray-400 mb-4">
               Frais de livraison calculés par le vendeur.

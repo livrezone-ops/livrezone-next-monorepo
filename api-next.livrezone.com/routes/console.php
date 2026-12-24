@@ -43,6 +43,10 @@ Schedule::command('notifications:send-chat-digest')->hourly()->runInBackground()
 // agrégés (users.referral_shares_count / referral_signups_count) ne bougent pas.
 Schedule::command('referral:purge-visits')->dailyAt('03:50')->runInBackground();
 
+// Nettoyage quotidien des images utilisateurs orphelines sur le disque public
+// (absentes de listings, listing_images et orders, âgées de > 24 h).
+Schedule::command('covers:cleanup-orphans')->dailyAt('04:00')->runInBackground();
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

@@ -1,17 +1,20 @@
 'use client'
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     Gift, Copy, Check, Eye, Users, Trophy, Loader2, Share2,
-    Clock, Package, Ban, BadgeCheck,
+    Clock, Package, Ban, BadgeCheck, ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import {
     claimReferralGrant,
     fetchReferralOverview,
+    redeemReferralReward,
     type ReferralGrantView,
+    type ReferralRewardView,
 } from '@/lib/referral-api';
 import { getApiErrorMessage } from '@/lib/api-error';
 
@@ -42,8 +45,12 @@ function GrantStatusIcon({ status }: { status: string }) {
 export default function ReferralSpace() {
     const router = useRouter();
     const { isAuthenticated, isLoading: authLoading } = useAuth();
+    const queryClient = useQueryClient();
     const [copied, setCopied] = useState(false);
+    const [copiedGrantId, setCopiedGrantId] = useState<number | null>(null);
     const [claimGrantId, setClaimGrantId] = useState<number | null>(null);
+    const [redeemReward, setRedeemReward] = useState<ReferralRewardView | null>(null);
+    const [redeemMessage, setRedeemMessage] = useState('');
 
     const { data, isLoading } = useQuery({
         queryKey: ['referral', 'me'],
@@ -85,6 +92,25 @@ export default function ReferralSpace() {
     };
 
     const openClaim = (grant: ReferralGrantView) => setClaimGrantId(grant.id);
+
+    const copyCoupon = async (grantId: number, code: string) => {
+        try {
+            await navigator.clipboard.writeText(code);
+        } catch {
+            const input = document.createElement('input');
+            input.value = code;
+            document.body.appendChild(input);
+            input.select();
+            document.execCommand('copy');
+            document.body.removeChild(input);
+        }
+        setCopiedGrantId(grantId);
+        setTimeout(() => setCopiedGrantId(null), 2000);
+    };
+
+    const availableSignups = data?.stats.signups_available ?? data?.stats.signups ?? 0;
+    const totalSignups = data?.stats.signups_total ?? data?.stats.signups ?? 0;
+    const spentSignups = data?.stats.signups_spent ?? 0;
 
     return (
         <div className="mx-auto w-full max-w-5xl px-3 sm:px-6 py-8">
@@ -180,8 +206,13 @@ export default function ReferralSpace() {
                 </div>
                 <div className="rounded-2xl border border-gray-100 bg-white p-4 text-center shadow-xs">
                     <Users className="mx-auto h-5 w-5 text-[#6D28D9]" />
-                    <p className="mt-1 text-2xl font-black text-gray-900">{data?.stats.signups ?? 0}</p>
-                    <p className="text-xs font-semibold text-gray-500">Inscriptions validées</p>
+                    <p className="mt-1 text-2xl font-black text-gray-900">{availableSignups}</p>
+                    <p className="text-xs font-semibold text-gray-500">Inscrits disponibles</p>
+                    {spentSignups > 0 && (
+                        <p className="mt-0.5 text-[10px] font-medium text-gray-400">
+                            {totalSignups} au total · {spentSignups} utilisés
+                        </p>
+                    )}
                 </div>
                 <div className="rounded-2xl border border-gray-100 bg-white p-4 text-center shadow-xs">
                     <Trophy className="mx-auto h-5 w-5 text-[#F97316]" />
@@ -194,17 +225,32 @@ export default function ReferralSpace() {
             <h2 className="mt-8 text-lg font-black tracking-tight text-gray-900">
                 Récompenses à débloquer
             </h2>
+            <p className="mt-1 text-xs text-gray-500">
+                Vos parrainages s&apos;accumulent : vous choisissez librement quand et quelle récompense utiliser.
+            </p>
+            {redeemMessage && (
+                <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+                    {redeemMessage}
+                </div>
+            )}
             <div className="mt-3 space-y-3">
                 {isLoading && (
                     <div className="flex justify-center py-8">
                         <Loader2 className="h-6 w-6 animate-spin text-[#6D28D9]" />
                     </div>
                 )}
-                {data?.rewards.map((reward) => (
+                {data?.rewards.map((reward) => {
+                    const alreadyRedeemed = Boolean(reward.already_redeemed);
+                    const canRedeem = Boolean(reward.can_redeem);
+                    return (
                     <div
                         key={reward.id}
                         className={`rounded-2xl border bg-white p-4 sm:p-5 shadow-xs ${
-                            reward.unlocked ? 'border-emerald-200' : 'border-gray-100'
+                            alreadyRedeemed
+                                ? 'border-emerald-200'
+                                : canRedeem
+                                  ? 'border-violet-300 ring-1 ring-violet-100'
+                                  : 'border-gray-100'
                         }`}
                     >
                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -221,10 +267,22 @@ export default function ReferralSpace() {
                                     <p className="text-xs text-gray-500 mt-0.5">{reward.description}</p>
                                 )}
                             </div>
-                            {reward.unlocked ? (
+                            {alreadyRedeemed ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700">
-                                    <BadgeCheck className="h-3.5 w-3.5" /> Débloqué
+                                    <BadgeCheck className="h-3.5 w-3.5" /> Utilisée
                                 </span>
+                            ) : canRedeem ? (
+                                <button
+                                    onClick={() => {
+                                        setRedeemMessage('');
+                                        setRedeemReward(reward);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#6D28D9] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-violet-800 cursor-pointer"
+                                >
+                                    <Gift className="h-3.5 w-3.5" />
+                                    Utiliser
+                                    {reward.condition_type === 'signups' ? ` (−${reward.threshold_value})` : ''}
+                                </button>
                             ) : (
                                 <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-bold text-[#6D28D9]">
                                     Plus que {reward.progress.remaining}
@@ -242,7 +300,7 @@ export default function ReferralSpace() {
                             <div className="h-2.5 w-full overflow-hidden rounded-full bg-gray-100">
                                 <div
                                     className={`h-full rounded-full transition-all ${
-                                        reward.unlocked ? 'bg-emerald-500' : 'bg-[#6D28D9]'
+                                        alreadyRedeemed || canRedeem ? 'bg-emerald-500' : 'bg-[#6D28D9]'
                                     }`}
                                     style={{ width: `${reward.progress.percent}%` }}
                                 />
@@ -253,7 +311,8 @@ export default function ReferralSpace() {
                             <Gift className="h-4 w-4" /> {reward.reward_label}
                         </p>
                     </div>
-                ))}
+                    );
+                })}
             </div>
 
             {/* Historique */}
@@ -265,42 +324,84 @@ export default function ReferralSpace() {
                     <div className="mt-3 space-y-2">
                         {data.grants.map((grant) => {
                             const status = GRANT_STATUS[grant.status] ?? GRANT_STATUS.granted;
+                            const couponCode =
+                                typeof grant.delivery?.code === 'string' ? grant.delivery.code : null;
+                            const expiresAt =
+                                typeof grant.delivery?.expires_at === 'string' ? grant.delivery.expires_at : null;
                             return (
                                 <div
                                     key={grant.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-white px-4 py-3 shadow-xs"
+                                    className="rounded-xl border border-gray-100 bg-white px-4 py-3 shadow-xs"
                                 >
-                                    <div className="min-w-0">
-                                        <p className="truncate text-sm font-bold text-gray-900">
-                                            {grant.reward_label ?? grant.reward_name}
-                                        </p>
-                                        <p className="text-xs text-gray-400">
-                                            {grant.granted_at
-                                                ? new Date(grant.granted_at).toLocaleDateString('fr-FR', {
-                                                      day: 'numeric',
-                                                      month: 'long',
-                                                      year: 'numeric',
-                                                  })
-                                                : ''}
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center gap-3">
-                                        <span
-                                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${status.className}`}
-                                        >
-                                            <GrantStatusIcon status={grant.status} /> {status.label}
-                                        </span>
-                                        {grant.status === 'granted'
-                                            && (grant.reward_type === 'physical_book' || grant.reward_type === 'gift')
-                                            && !grant.delivery?.address && (
-                                            <button
-                                                onClick={() => openClaim(grant)}
-                                                className="rounded-lg bg-[#F97316] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#ea630a] transition-colors"
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <p className="truncate text-sm font-bold text-gray-900">
+                                                {grant.reward_label ?? grant.reward_name}
+                                            </p>
+                                            <p className="text-xs text-gray-400">
+                                                {grant.granted_at
+                                                    ? new Date(grant.granted_at).toLocaleDateString('fr-FR', {
+                                                          day: 'numeric',
+                                                          month: 'long',
+                                                          year: 'numeric',
+                                                      })
+                                                    : ''}
+                                                {(grant.signups_spent ?? 0) > 0
+                                                    ? ` · −${grant.signups_spent} parrainages`
+                                                    : ''}
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-3">
+                                            <span
+                                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${status.className}`}
                                             >
-                                                Renseigner mon adresse
-                                            </button>
-                                        )}
+                                                <GrantStatusIcon status={grant.status} /> {status.label}
+                                            </span>
+                                            {grant.status === 'granted'
+                                                && (grant.reward_type === 'physical_book' || grant.reward_type === 'gift')
+                                                && !grant.delivery?.address && (
+                                                <button
+                                                    onClick={() => openClaim(grant)}
+                                                    className="rounded-lg bg-[#F97316] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#ea630a] transition-colors"
+                                                >
+                                                    Renseigner mon adresse
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
+                                    {couponCode && grant.status !== 'cancelled' && (
+                                        <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2">
+                                            <span className="font-mono text-xs font-black tracking-wide text-[#6D28D9]">
+                                                {couponCode}
+                                            </span>
+                                            <button
+                                                onClick={() => copyCoupon(grant.id, couponCode)}
+                                                className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-white px-2 py-1 text-[11px] font-bold text-[#6D28D9] hover:bg-violet-100 transition-colors cursor-pointer"
+                                            >
+                                                {copiedGrantId === grant.id ? (
+                                                    <>
+                                                        <Check className="h-3 w-3 text-emerald-600" /> Copié
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Copy className="h-3 w-3" /> Copier
+                                                    </>
+                                                )}
+                                            </button>
+                                            {expiresAt && (
+                                                <span className="text-[11px] text-gray-500">
+                                                    Valable jusqu&apos;au{' '}
+                                                    {new Date(expiresAt).toLocaleDateString('fr-FR')}
+                                                </span>
+                                            )}
+                                            <Link
+                                                href="/tarification/paiement?type=premium"
+                                                className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold text-[#ea630a] hover:underline"
+                                            >
+                                                Utiliser <ArrowRight className="h-3 w-3" />
+                                            </Link>
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}
@@ -314,12 +415,108 @@ export default function ReferralSpace() {
                     onClose={() => setClaimGrantId(null)}
                 />
             )}
+
+            {redeemReward !== null && (
+                <RedeemModal
+                    reward={redeemReward}
+                    availableSignups={availableSignups}
+                    onClose={() => setRedeemReward(null)}
+                    onSuccess={(message, overview) => {
+                        queryClient.setQueryData(['referral', 'me'], overview);
+                        setRedeemMessage(message);
+                        setRedeemReward(null);
+                    }}
+                />
+            )}
+        </div>
+    );
+}
+
+/** Confirmation d'échange d'un palier (déduction du solde de parrainages). */
+function RedeemModal({
+    reward,
+    availableSignups,
+    onClose,
+    onSuccess,
+}: {
+    reward: ReferralRewardView;
+    availableSignups: number;
+    onClose: () => void;
+    onSuccess: (message: string, overview: import('@/lib/referral-api').ReferralOverview) => void;
+}) {
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState('');
+    const isCoupon = reward.reward_type === 'percent_discount' || reward.reward_type === 'coupon';
+    const cost = reward.condition_type === 'signups' ? reward.threshold_value : 0;
+    const remainingAfter = Math.max(0, availableSignups - cost);
+
+    const confirm = async () => {
+        setPending(true);
+        setError('');
+        try {
+            const data = await redeemReferralReward(reward.id);
+            onSuccess(data.message, data.overview);
+        } catch (err) {
+            setError(getApiErrorMessage(err, "Impossible d'utiliser cette récompense."));
+        } finally {
+            setPending(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/40" onClick={pending ? undefined : onClose} />
+            <div className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+                <h3 className="text-lg font-black text-gray-900">Utiliser cette récompense ?</h3>
+                <p className="mt-2 text-sm text-gray-700">
+                    Vous allez échanger{' '}
+                    <span className="font-bold text-gray-900">{cost} parrainages</span> contre :
+                </p>
+                <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#F97316]/10 px-3 py-1.5 text-sm font-bold text-[#ea630a]">
+                    <Gift className="h-4 w-4" /> {reward.reward_label}
+                </p>
+                {cost > 0 && (
+                    <p className="mt-3 text-xs text-gray-500">
+                        Solde après échange :{' '}
+                        <span className="font-bold text-gray-900">
+                            {remainingAfter} parrainage{remainingAfter > 1 ? 's' : ''}
+                        </span>{' '}
+                        (au lieu de {availableSignups}).
+                    </p>
+                )}
+                {isCoupon && (
+                    <p className="mt-2 text-xs text-gray-500">
+                        Le code promo généré sera valable <strong>30 jours</strong> à partir d&apos;aujourd&apos;hui.
+                    </p>
+                )}
+                {error && <p className="mt-3 text-xs font-semibold text-red-600">{error}</p>}
+                <div className="mt-5 flex justify-end gap-2">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        disabled={pending}
+                        className="rounded-lg px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-60"
+                    >
+                        Annuler
+                    </button>
+                    <button
+                        type="button"
+                        onClick={confirm}
+                        disabled={pending}
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#6D28D9] px-4 py-2 text-sm font-bold text-white hover:bg-violet-800 disabled:opacity-60 cursor-pointer"
+                    >
+                        {pending && <Loader2 className="h-4 w-4 animate-spin" />}
+                        Confirmer
+                    </button>
+                </div>
+            </div>
         </div>
     );
 }
 
 /** Adresse de livraison d'une récompense physique (livre, cadeau). */
 function ClaimModal({ grantId, onClose }: { grantId: number; onClose: () => void }) {
+    const queryClient = useQueryClient();
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [form, setForm] = useState({ full_name: '', phone: '', address: '', city: '' });
@@ -330,6 +527,7 @@ function ClaimModal({ grantId, onClose }: { grantId: number; onClose: () => void
         setError('');
         try {
             await claimReferralGrant(grantId, form);
+            await queryClient.invalidateQueries({ queryKey: ['referral', 'me'] });
             onClose();
         } catch (err) {
             setError(getApiErrorMessage(err, "Impossible d'enregistrer l'adresse."));

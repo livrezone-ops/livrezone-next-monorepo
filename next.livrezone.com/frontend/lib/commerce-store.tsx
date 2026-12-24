@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "./axios";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/Toast";
+import { effectivePrice, toIntPrice } from "@/lib/price";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -245,8 +246,8 @@ async function fetchWishlist(): Promise<StoreListing[]> {
         const base: StoreListing = {
           id: l.id,
           title: l.title,
-          price: l.price,
-          discountPrice: l.discount_price ?? null,
+          price: toIntPrice(l.price) ?? 0,
+          discountPrice: toIntPrice(l.discount_price),
           cover: l.cover_url || l.cover_source_url || null,
           coverThumb: l.cover_thumbnail_url || l.cover_url || null,
           isbn: l.isbn_13 || l.book?.isbn_13 || null,
@@ -288,8 +289,8 @@ async function fetchCart(): Promise<CartSellerGroup[]> {
             // LivreZone » avec un unique lien WhatsApp (bug du 06/09).
             user_id: listingData?.user_id ?? g.seller?.id ?? null,
             title: listingData?.title ?? "Annonce indisponible",
-            price: listingData?.price,
-            discountPrice: listingData?.discount_price ?? null,
+            price: toIntPrice(listingData?.price),
+            discountPrice: toIntPrice(listingData?.discount_price),
             cover: listingData?.cover_url || listingData?.cover_source_url || null,
             coverThumb: listingData?.cover_thumbnail_url || listingData?.cover_url || null,
             isbn: listingData?.isbn_13 || listingData?.book?.isbn_13 || null,
@@ -690,7 +691,7 @@ export function CommerceProvider({ children }: { children: React.ReactNode }) {
         itemCount: g.items.reduce((s, i) => s + i.quantity, 0),
         subtotal: g.items.reduce(
           (s, i) =>
-            s + Number(i.listing.discountPrice ?? i.listing.price ?? 0) * i.quantity,
+            s + effectivePrice(i.listing.price, i.listing.discountPrice) * i.quantity,
           0
         ),
       }));

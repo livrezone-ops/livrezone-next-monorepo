@@ -2,7 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/axios";
-import { resolveListingCover } from "@/lib/listings-api";
+import { resolveListingCover, type ListingImage } from "@/lib/listings-api";
+import { toIntPrice } from "@/lib/price";
 import ListingDetailsCard from "@/components/ListingDetailsCard";
 import HorizontalGrid from "@/components/HorizontalGrid";
 import Breadcrumbs from "@/components/Breadcrumbs";
@@ -11,6 +12,8 @@ interface Listing {
   id: number;
   user_id: number;
   status?: string;
+  published_at?: string | null;
+  created_at?: string | null;
   published_ago?: string | null;
   title: string;
   description: string;
@@ -20,6 +23,7 @@ interface Listing {
   cover_path?: string | null;
   cover_url?: string | null;
   cover_source_url?: string | null;
+  images?: ListingImage[];
   isbn_13?: string | null;
   user: {
     id: number;
@@ -61,6 +65,8 @@ interface SlimListing {
   coverUrl: string | null;
   url: string;
   city: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
 }
 
 function slugify(text: string): string {
@@ -103,13 +109,15 @@ function toSlimListing(listing: Listing): SlimListing {
   return {
     id: listing.id,
     title: listing.title,
-    price: listing.price,
-    discount_price: listing.discount_price ?? null,
+    price: toIntPrice(listing.price) ?? 0,
+    discount_price: toIntPrice(listing.discount_price),
     book_condition: listing.book_condition,
     authors,
     coverUrl,
     url,
     city: listing.user.profile?.city?.name || null,
+    published_at: listing.published_at ?? null,
+    created_at: listing.created_at ?? null,
   };
 }
 

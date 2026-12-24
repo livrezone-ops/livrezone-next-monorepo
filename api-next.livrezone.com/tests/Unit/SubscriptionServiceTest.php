@@ -4,11 +4,13 @@ namespace Tests\Unit;
 
 use App\Models\City;
 use App\Models\Listing;
+use App\Models\Payment;
 use App\Models\Profile;
 use App\Models\User;
 use App\Services\SubscriptionService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class SubscriptionServiceTest extends TestCase
@@ -229,5 +231,163 @@ class SubscriptionServiceTest extends TestCase
             3,
             Listing::where('user_id', $user->id)->where('status', 'published')->count()
         );
+    }
+
+    public function test_admin_user_has_premium_privileges_regardless_of_profile_type(): void
+    {
+        $service = new SubscriptionService;
+
+        $adminFree = User::factory()->create(['is_admin' => true]);
+        $freeProfile = $this->makeProfile($adminFree, 'free');
+
+        $adminPro = User::factory()->create(['is_admin' => true]);
+        $proProfile = $this->makeProfile($adminPro, 'pro');
+
+        $adminWithoutProfile = User::factory()->create(['is_admin' => true]);
+
+        $this->assertSame('premium', $service->getEffectiveSubscription($freeProfile, $adminFree));
+        $this->assertSame('premium', $service->getEffectiveSubscription($freeProfile));
+        $this->assertTrue($service->canViewDemandes($freeProfile, $adminFree));
+        $this->assertTrue($service->canReceiveNotifications($freeProfile, $adminFree));
+        $this->assertNull($service->getDemandesVisibilityThreshold($freeProfile, $adminFree));
+        $this->assertSame(
+            ['mail', 'database', 'telegram'],
+            $service->allowedNotificationChannels($freeProfile, $adminFree)
+        );
+        $this->assertFalse($service->hasReachedListingLimit($freeProfile, $adminFree));
+
+        $this->assertSame('premium', $service->getEffectiveSubscription($proProfile, $adminPro));
+        $this->assertNull($service->getDemandesVisibilityThreshold($proProfile, $adminPro));
+
+        $this->assertSame('premium', $service->getEffectiveSubscription(null, $adminWithoutProfile));
+        $this->assertTrue($service->canViewDemandes(null, $adminWithoutProfile));
+        $this->assertNull($service->getDemandesVisibilityThreshold(null, $adminWithoutProfile));
+    }
+
+    public function test_process_expirations_keeps_manual_pro_profile_without_payment(): void
+    {
+        $service = new SubscriptionService;
+        $user = User::factory()->create();
+        $profile = $this->makeProfile($user, 'pro');
+
+        Listing::withoutSyncingToSearch(function () use ($user, $service) {
+            for ($i = 0; $i < 27; $i++) {
+                Listing::create([
+                    'user_id' => $user->id,
+                    'title' => "Livre {$i}",
+                    'book_condition' => 'occas',
+                    'price' => 10,
+                    'status' => 'published',
+                ]);
+            }
+
+            $service->processExpirations();
+        });
+
+        $this->assertSame('pro', $profile->fresh()->subscription_type);
+        $this->assertSame(
+            27,
+            Listing::where('user_id', $user->id)->where('status', 'published')->count()
+        );
+        $this->assertSame(
+            0,
+            Listing::where('user_id', $user->id)->where('status', 'hidden')->count()
+        );
+    }
+
+    public function test_process_expirations_downgrades_expired_payment_with_grace_period(): void
+    {
+        Log::spy();
+
+        $service = new SubscriptionService;
+        $user = User::factory()->create();
+        $profile = $this->makeProfile($user, 'pro');
+
+        Payment::create([
+            'user_id' => $user->id,
+            'amount' => 30,
+            'payment_method' => 'virement',
+            'subscription_type' => 'pro',
+            'status' => 'paid',
+            'paid_at' => now()->subDays(32),
+            'expires_at' => now()->subDays(2),
+        ]);
+
+        Listing::withoutSyncingToSearch(function () use ($user, $service) {
+            for ($i = 0; $i < 27; $i++) {
+                Listing::create([
+                    'user_id' => $user->id,
+                    'title' => "Livre {$i}",
+                    'book_condition' => 'occas',
+                    'price' => 10,
+                    'status' => 'published',
+                ]);
+            }
+
+            $service->processExpirations();
+        });
+
+        $this->assertSame('free', $profile->fresh()->subscription_type);
+        // Encore dans la période de grâce de 15 jours : aucune annonce masquée.
+        $this->assertSame(
+            27,
+            Listing::where('user_id', $user->id)->where('status', 'published')->count()
+        );
+        $this->assertSame(
+            0,
+            Listing::where('user_id', $user->id)->where('status', 'hidden')->count()
+        );
+
+        Log::shouldHaveReceived('info')
+            ->once()
+            ->withArgs(fn ($message, $context) => $message === 'Abonnement expiré : compte rétrogradé vers Free.' && $context['user_id'] === $user->id);
+    }
+
+    public function test_process_expirations_hides_excess_after_grace_period_and_logs(): void
+    {
+        Log::spy();
+
+        $service = new SubscriptionService;
+        $user = User::factory()->create();
+        $profile = $this->makeProfile($user, 'free');
+
+        Payment::create([
+            'user_id' => $user->id,
+            'amount' => 30,
+            'payment_method' => 'virement',
+            'subscription_type' => 'pro',
+            'status' => 'paid',
+            'paid_at' => now()->subDays(50),
+            'expires_at' => now()->subDays(20),
+        ]);
+
+        Listing::withoutSyncingToSearch(function () use ($user, $service) {
+            for ($i = 0; $i < 27; $i++) {
+                Listing::create([
+                    'user_id' => $user->id,
+                    'title' => "Livre {$i}",
+                    'book_condition' => 'occas',
+                    'price' => 10,
+                    'status' => 'published',
+                ]);
+            }
+
+            $service->processExpirations();
+        });
+
+        $this->assertSame(
+            25,
+            Listing::where('user_id', $user->id)->where('status', 'published')->count()
+        );
+        $this->assertSame(
+            2,
+            Listing::where('user_id', $user->id)->where('status', 'hidden')->count()
+        );
+
+        Log::shouldHaveReceived('info')
+            ->once()
+            ->withArgs(fn ($message, $context) => $message === 'Annonces excédentaires masquées (limite Free).'
+                && $context['user_id'] === $user->id
+                && $context['deactivated_count'] === 2);
     }
 }

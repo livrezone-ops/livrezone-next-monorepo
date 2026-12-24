@@ -1,29 +1,37 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import Link from "next/link";
 import {
   Heart, ShoppingCart, Share2, Phone, MessageSquare,
-  Truck, MapPin, Star, BookOpen,
-  MessageCircle, Copy, X, Store, CheckCircle
+  Truck, MapPin, Star, BookOpen, Clock,
+  MessageCircle, Copy, X, Store, CheckCircle, ChevronLeft, ChevronRight
 } from "lucide-react";
 import SmartCoverImage from "@/components/SmartCoverImage";
-import { resolveListingCover } from "@/lib/listings-api";
+import { resolveListingCover, resolveListingGallery, type ListingImage } from "@/lib/listings-api";
 import { useCommerce } from "@/lib/commerce-store";
 import { useToast } from "@/components/Toast";
 import { trackEvent } from "@/lib/analytics";
+import { calcDiscountPercent, formatMadPrice, hasValidDiscount, toIntPrice } from "@/lib/price";
+import { formatPublishedAgo } from "@/lib/date";
 
 interface Listing {
   id: number;
   title: string;
+  author?: string | null;
+  publisher?: string | null;
+  isbn_13?: string | null;
   description: string;
   book_condition: string;
   price: number;
   discount_price?: number | null;
+  published_at?: string | null;
+  created_at?: string | null;
   published_ago?: string | null;
   cover_path?: string | null;
   cover_url?: string | null;
   cover_source_url?: string | null;
+  images?: ListingImage[];
   user: {
     id: number;
     name: string;
@@ -56,9 +64,11 @@ interface Listing {
   } | null;
   level?: {
     name_fr: string;
+    code?: string;
   } | null;
   subject?: {
     name_fr: string;
+    code?: string;
   } | null;
 }
 
@@ -70,19 +80,21 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
   const [activeTab, setActiveTab] = useState<"description" | "details">("description");
   const [showPhoneModal, setShowPhoneModal] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
 
   const { success } = useToast();
   const { isInWishlist, isInCart, toggleWishlist, addToCart } = useCommerce();
   const isFav = isInWishlist(listing.id);
   const isInCartBool = isInCart(listing.id);
 
-  const price = listing.discount_price ?? listing.price;
-  const isDiscounted = listing.discount_price !== undefined && listing.discount_price !== null && listing.discount_price < listing.price;
-  
+  const originalPrice = toIntPrice(listing.price) ?? 0;
+  const discountPrice = toIntPrice(listing.discount_price);
+  const isDiscounted = hasValidDiscount(originalPrice, discountPrice);
+  const price = isDiscounted && discountPrice !== null ? discountPrice : originalPrice;
+
   // Calculate discount percentage
-  const discountPct = isDiscounted 
-    ? Math.round((1 - (listing.discount_price ?? 0) / listing.price) * 100) 
-    : 0;
+  const discountPct = calcDiscountPercent(originalPrice, discountPrice);
 
   // Format phone & WhatsApp detection
   const rawPhone = listing.user.profile?.phone || "";
@@ -132,10 +144,58 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
     }
   };
 
-  const authors = listing.book?.authors ? listing.book.authors.join(", ") : null;
-  // Chaîne partagée (lib/listings-api) : couverture catalogue réelle (cover_path)
-  // > upload user (cover_url / cover_path → /storage) > fallbacks externes.
+  const authors =
+    listing.book?.authors && listing.book.authors.length > 0
+      ? listing.book.authors.join(", ")
+      : listing.author || null;
+  const publisher = listing.book?.publisher || listing.publisher || null;
+  const isbn = listing.book?.isbn_13 || listing.isbn_13 || null;
+  const pubDate = listing.book?.publication_date
+    ? formatPubDate(listing.book.publication_date)
+    : null;
+  const pageCount = listing.book?.page_count || null;
+
+  const isApplicableValue = (val?: string | null, code?: string) => {
+    if (!val) return false;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.toLowerCase() === "non applicable" || trimmed === "N/A") {
+      return false;
+    }
+    if (code === "NON_APPLICABLE") return false;
+    return true;
+  };
+
+  const detailRows = [
+    { label: "Auteur", value: authors },
+    { label: "Éditeur", value: publisher },
+    { label: "Publication", value: pubDate && pubDate !== "N/A" ? pubDate : null },
+    { label: "Pages", value: pageCount ? String(pageCount) : null },
+    {
+      label: "Matière",
+      value: isApplicableValue(listing.subject?.name_fr, listing.subject?.code)
+        ? listing.subject!.name_fr
+        : null,
+    },
+    {
+      label: "Catégorie",
+      value: isApplicableValue(listing.category?.name_fr)
+        ? listing.category!.name_fr
+        : null,
+    },
+    {
+      label: "Niveau",
+      value: isApplicableValue(listing.level?.name_fr, listing.level?.code)
+        ? listing.level!.name_fr
+        : null,
+    },
+  ].filter((row): row is { label: string; value: string } => Boolean(row.value));
+  // Chaîne partagée (lib/listings-api) : couverture catalogue réelle (book.cover_path)
+  // en #1 > photo vendeur / galerie supplémentaire.
   const coverUrl = resolveListingCover(listing);
+  const gallery = resolveListingGallery(listing);
+  const safeImageIndex = activeImageIndex < gallery.length ? activeImageIndex : 0;
+  const activeImageUrl = gallery[safeImageIndex] ?? coverUrl;
+  const showGalleryControls = gallery.length > 1;
   // Repli affiché en <img> natif si la source principale échoue
   // (SmartCoverImage) : upload user, puis source externe.
   const fallbackCover =
@@ -146,6 +206,36 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
       || listing.cover_source_url
       || null;
 
+  const goToImage = (index: number) => {
+    const clamped = Math.max(0, Math.min(gallery.length - 1, index));
+    setActiveImageIndex(clamped);
+    const track = carouselRef.current;
+    if (track && track.clientWidth > 0) {
+      track.scrollTo({
+        left: clamped * track.clientWidth,
+        behavior: "smooth",
+      });
+    }
+  };
+
+  const handleCarouselScroll = () => {
+    const track = carouselRef.current;
+    if (!track || track.clientWidth <= 0) return;
+    const nextIndex = Math.round(track.scrollLeft / track.clientWidth);
+    const clamped = Math.max(0, Math.min(gallery.length - 1, nextIndex));
+    if (clamped !== activeImageIndex) {
+      setActiveImageIndex(clamped);
+    }
+  };
+
+  const handlePrevImage = () => {
+    goToImage(safeImageIndex <= 0 ? gallery.length - 1 : safeImageIndex - 1);
+  };
+
+  const handleNextImage = () => {
+    goToImage(safeImageIndex >= gallery.length - 1 ? 0 : safeImageIndex + 1);
+  };
+
   const sellerNickname = listing.user.profile?.nickname || `utilisateur-${listing.user.id}`;
   const sellerPath = `/${sellerNickname}`;
 
@@ -153,8 +243,8 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
     toggleWishlist({
       id: listing.id,
       title: listing.title,
-      price: listing.price,
-      discountPrice: listing.discount_price ?? null,
+      price: originalPrice,
+      discountPrice: isDiscounted ? discountPrice : null,
       cover: coverUrl ?? null,
       isbn: listing.book?.isbn_13 ?? null,
       user_id: listing.user.id,
@@ -167,8 +257,8 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
     addToCart({
       id: listing.id,
       title: listing.title,
-      price: listing.price,
-      discountPrice: listing.discount_price ?? null,
+      price: originalPrice,
+      discountPrice: isDiscounted ? discountPrice : null,
       cover: coverUrl ?? null,
       isbn: listing.book?.isbn_13 ?? null,
       user_id: listing.user.id,
@@ -183,7 +273,7 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
       {/* Top Details Grid */}
       <div className="flex flex-col md:flex-row gap-8 md:gap-12 mb-12">
         
-        {/* Left Column: Cover Preview */}
+        {/* Left Column: Cover Preview & Gallery */}
         <div className="w-full md:w-5/12 flex-shrink-0">
           <div className="relative w-full pb-[135%] bg-gradient-to-b from-slate-50/70 to-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden group">
             {/* Condition Diagonal Corner Ribbon (45°) */}
@@ -198,10 +288,77 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
               </div>
             )}
 
-            {coverUrl ? (
+            {showGalleryControls && (
+              <>
+                <span className="absolute right-3 top-3 z-10 rounded-full bg-slate-900/70 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xs select-none pointer-events-none">
+                  {safeImageIndex + 1} / {gallery.length}
+                </span>
+                {/* Flèches réservées au desktop (sur mobile, navigation par glissement) */}
+                <button
+                  type="button"
+                  onClick={handlePrevImage}
+                  aria-label="Image précédente"
+                  className="hidden sm:flex absolute left-2.5 top-1/2 -translate-y-1/2 z-10 h-9 w-9 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-md border border-slate-200/80 hover:bg-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextImage}
+                  aria-label="Image suivante"
+                  className="hidden sm:flex absolute right-2.5 top-1/2 -translate-y-1/2 z-10 h-9 w-9 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-md border border-slate-200/80 hover:bg-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+                {/* Indicateurs de pagination discrets sur mobile */}
+                <div
+                  className="flex sm:hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-10 items-center gap-1.5 rounded-full bg-slate-900/35 px-2.5 py-1.5 backdrop-blur-xs pointer-events-none"
+                  aria-hidden="true"
+                >
+                  {gallery.map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`h-1.5 rounded-full transition-all duration-200 ${
+                        idx === safeImageIndex ? "w-4 bg-white" : "w-1.5 bg-white/55"
+                      }`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+
+            {showGalleryControls ? (
+              <div
+                ref={carouselRef}
+                onScroll={handleCarouselScroll}
+                style={{ scrollbarWidth: "none" }}
+                className="absolute inset-0 flex overflow-x-auto snap-x snap-mandatory scroll-smooth overscroll-x-contain [&::-webkit-scrollbar]:hidden"
+              >
+                {gallery.map((imgUrl, idx) => (
+                  <div
+                    key={`${imgUrl}-${idx}`}
+                    className="relative h-full w-full shrink-0 snap-center select-none"
+                  >
+                    <SmartCoverImage
+                      src={imgUrl}
+                      fallbackSrc={idx === 0 && fallbackCover !== imgUrl ? fallbackCover : null}
+                      alt={
+                        idx === 0
+                          ? `Couverture du livre ${listing.title} - LivreZone Maroc`
+                          : `Photo ${idx + 1} de ${listing.title} - LivreZone Maroc`
+                      }
+                      className="object-contain p-6 sm:p-8 select-none"
+                      sizes="(max-width: 768px) 100vw, 40vw"
+                      priority={idx === 0}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : activeImageUrl ? (
               <SmartCoverImage
-                src={coverUrl}
-                fallbackSrc={fallbackCover !== coverUrl ? fallbackCover : null}
+                key={activeImageUrl}
+                src={activeImageUrl}
+                fallbackSrc={fallbackCover !== activeImageUrl ? fallbackCover : null}
                 alt={`Couverture du livre ${listing.title} - LivreZone Maroc`}
                 className="object-contain p-6 sm:p-8 transition-transform duration-500 ease-out group-hover:scale-105"
                 sizes="(max-width: 768px) 100vw, 40vw"
@@ -213,6 +370,36 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
               </div>
             )}
           </div>
+
+          {showGalleryControls && (
+            <div className="grid grid-cols-5 gap-2 mt-3" role="tablist" aria-label="Galerie de l'annonce">
+              {gallery.map((imgUrl, idx) => {
+                const isActive = idx === safeImageIndex;
+                return (
+                  <button
+                    key={`${imgUrl}-${idx}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-label={`Afficher la photo ${idx + 1}`}
+                    onClick={() => goToImage(idx)}
+                    className={`relative aspect-[3/4] rounded-lg overflow-hidden bg-slate-50 border transition-all cursor-pointer ${
+                      isActive
+                        ? "border-[#6D28D9] ring-2 ring-[#6D28D9]/40 shadow-xs"
+                        : "border-slate-200 opacity-75 hover:opacity-100 hover:border-slate-300"
+                    }`}
+                  >
+                    <SmartCoverImage
+                      src={imgUrl}
+                      alt={`Miniature ${idx + 1} de ${listing.title}`}
+                      className="object-cover"
+                      sizes="96px"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right Column: Listing Metadata */}
@@ -229,12 +416,12 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
                 Par <span className="font-bold text-gray-900">{authors}</span>
               </div>
             )}
-            {authors && listing.book?.isbn_13 && (
+            {authors && isbn && (
               <span className="text-gray-300">•</span>
             )}
-            {listing.book?.isbn_13 && (
+            {isbn && (
               <div className="text-gray-500">
-                ISBN : <span className="font-mono font-bold text-gray-800">{listing.book.isbn_13}</span>
+                ISBN : <span className="font-mono font-bold text-gray-800">{isbn}</span>
               </div>
             )}
           </div>
@@ -244,13 +431,13 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
             <div className="flex flex-wrap items-baseline justify-between gap-3">
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl sm:text-4xl font-black text-gray-950 tracking-tight">
-                  {price}
+                  {formatMadPrice(price)}
                 </span>
                 <span className="text-lg font-bold text-gray-600">MAD</span>
                 {isDiscounted && (
                   <>
                     <span className="text-base text-gray-400 line-through font-medium ml-1">
-                      {listing.price} MAD
+                      {formatMadPrice(originalPrice)} MAD
                     </span>
                     <span className="ml-1 bg-emerald-100 text-emerald-800 text-xs font-black px-2.5 py-0.5 rounded-full uppercase">
                       -{discountPct}%
@@ -274,11 +461,17 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
                   <span className="font-bold text-violet-700 bg-violet-50 border border-violet-200/80 px-2.5 py-0.5 rounded-full">Occasion</span>
                 )}
               </div>
-              {listing.published_ago && (
-                <span className="text-gray-400">
-                  Publié {listing.published_ago}
-                </span>
-              )}
+              {(() => {
+                const publishedLabel =
+                  formatPublishedAgo(listing.published_at, listing.created_at) ||
+                  listing.published_ago;
+                return publishedLabel ? (
+                  <span className="inline-flex items-center gap-1 text-gray-500">
+                    <Clock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                    <span>Publié {publishedLabel}</span>
+                  </span>
+                ) : null;
+              })()}
             </div>
           </div>
 
@@ -496,34 +689,12 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
             <div className="max-w-xl bg-slate-50/50 p-6 rounded-2xl border border-slate-100">
               <table className="w-full text-left text-sm border-collapse">
                 <tbody>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Auteur</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{authors || "N/A"}</td>
-                  </tr>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Éditeur</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{listing.book?.publisher || "N/A"}</td>
-                  </tr>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Publication</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{formatPubDate(listing.book?.publication_date)}</td>
-                  </tr>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Pages</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{listing.book?.page_count || "N/A"}</td>
-                  </tr>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Matière</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{listing.subject?.name_fr || "N/A"}</td>
-                  </tr>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Catégorie</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{listing.category?.name_fr || "N/A"}</td>
-                  </tr>
-                  <tr className="border-b border-gray-100 last:border-0">
-                    <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">Niveau</th>
-                    <td className="py-3 font-bold text-gray-900 w-2/3">{listing.level?.name_fr || "N/A"}</td>
-                  </tr>
+                  {detailRows.map((row) => (
+                    <tr key={row.label} className="border-b border-gray-100 last:border-0">
+                      <th className="py-3 font-semibold text-gray-400 w-1/3 align-top">{row.label}</th>
+                      <td className="py-3 font-bold text-gray-900 w-2/3">{row.value}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

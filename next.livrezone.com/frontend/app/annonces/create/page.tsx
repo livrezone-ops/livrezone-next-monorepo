@@ -104,11 +104,19 @@ function CreateListingInner() {
         <ErrorBoundary>
           <ListingForm
             prefillBookIdentifier={prefillBookIdentifier}
-            onSubmitSuccess={() => {
+            onSubmitSuccess={(action = "exit") => {
               trackEvent("listing-created");
+              if (action === "add_another") {
+                pushToast("Votre annonce a été publiée ! Vous pouvez en ajouter une autre.");
+                if (prefillBookIdentifier) {
+                  router.replace("/annonces/create");
+                }
+                return;
+              }
               pushToast("Votre annonce a été publiée avec succès");
               setTimeout(() => router.push("/dashboard"), 1200);
             }}
+            onCancel={() => router.push("/dashboard")}
             onError={(message) => pushToast(message, "warning")}
           />
         </ErrorBoundary>

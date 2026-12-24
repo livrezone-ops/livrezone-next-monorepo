@@ -2,6 +2,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import api from '../lib/axios';
+import { clearReferralCode, readReferralCode } from '../lib/referral-storage';
 
 const API_ROOT = (
     process.env.NEXT_PUBLIC_API_URL || 'https://api-next.livrezone.com/api'
@@ -11,16 +12,6 @@ const API_ROOT = (
 // connexion (sessionStorage = disparu à la fermeture de l'onglet, reposé au
 // login suivant). Consommé par components/ReferralBanner.
 const REFERRAL_PROMPT_KEY = 'livrezone.referralPrompt';
-
-// Repli de tracking : code mémorisé par ReferralTracker quand ?ref= est passé
-// (le cookie d'attribution posé par l'API reste le canal principal).
-function storedReferralCode(): string | null {
-    try {
-        return localStorage.getItem('livrezone.refCode');
-    } catch {
-        return null;
-    }
-}
 
 function markReferralPrompt(): void {
     try {
@@ -94,15 +85,30 @@ export function useAuth() {
 
     const acceptProviderConsent = async (token: string) => {
         await ensureCsrf();
-        const { data } = await api.post('/auth/provider/consent', { token });
+        const refCode = readReferralCode();
+        const { data } = await api.post('/auth/provider/consent', {
+            token,
+            // Repli si le cookie d'attribution n'a pas survécu (ex. WebView / OAuth) :
+            // le backend accepte ref_code en dernier recours (cookie prioritaire).
+            ...(refCode ? { ref_code: refCode } : {}),
+        });
+        clearReferralCode();
         queryClient.setQueryData(['user'], data.user);
         markReferralPrompt();
         return data;
     };
 
-    const loginWithCredentials = async (email: string, password: string) => {
+    const loginWithCredentials = async (
+        email: string,
+        password: string,
+        remember = false,
+    ) => {
         await ensureCsrf();
-        const { data } = await api.post('/auth/login', { email, password });
+        const { data } = await api.post('/auth/login', {
+            email,
+            password,
+            remember,
+        });
         queryClient.setQueryData(['user'], data.user);
         markReferralPrompt();
         return data;
@@ -115,7 +121,7 @@ export function useAuth() {
         password_confirmation: string,
     ) => {
         await ensureCsrf();
-        const refCode = storedReferralCode();
+        const refCode = readReferralCode();
         const { data } = await api.post('/auth/register', {
             name,
             email,
@@ -125,6 +131,7 @@ export function useAuth() {
             // accepte ref_code en dernier recours (cookie prioritaire).
             ...(refCode ? { ref_code: refCode } : {}),
         });
+        clearReferralCode();
         return data;
     };
 

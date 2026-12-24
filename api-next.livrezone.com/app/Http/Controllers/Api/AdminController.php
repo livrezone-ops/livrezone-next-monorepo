@@ -148,7 +148,7 @@ class AdminController extends Controller
 
     public function showListing(Request $request, Listing $listing)
     {
-        $listing->load(['book', 'category', 'level', 'subject', 'language']);
+        $listing->load(['book', 'category', 'level', 'subject', 'language', 'images']);
         if ($listing->book) {
             $listing->book->setAppends(['cover_url']);
         }
@@ -243,6 +243,7 @@ class AdminController extends Controller
     {
         return response()->json([
             'promo_pro_free' => $subscriptions->isPromoProFree(),
+            'promo_pro_free_until' => $subscriptions->getPromoProFreeUntil(),
         ]);
     }
 
@@ -291,13 +292,15 @@ class AdminController extends Controller
     {
         $validated = $request->validated();
 
-        $subscriptions->setPromoProFree($validated['active']);
+        $hasExpiry = array_key_exists('expires_at', $validated);
+        $subscriptions->setPromoProFree($validated['active'], $validated['expires_at'] ?? null, $hasExpiry);
 
         return response()->json([
             'message' => $validated['active']
                 ? 'Promo activée : les comptes free bénéficient des avantages Pro.'
                 : 'Promo désactivée.',
-            'promo_pro_free' => $validated['active'],
+            'promo_pro_free' => $subscriptions->isPromoProFree(),
+            'promo_pro_free_until' => $subscriptions->getPromoProFreeUntil(),
         ]);
     }
 

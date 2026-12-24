@@ -10,6 +10,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import api from "@/lib/axios";
 import { getApiErrorMessage } from "@/lib/api-error";
+import { effectivePrice, formatMadPrice, hasValidDiscount, toIntPrice } from "@/lib/price";
 import ToastContainer, { ToastData, ToastType } from "@/components/Toast";
 import DashboardListingCard from "@/components/DashboardListingCard";
 import SmartCoverImage from "@/components/SmartCoverImage";
@@ -145,8 +146,8 @@ export default function DashboardClient({ initialListings }: DashboardClientProp
     return true;
   }).sort((a, b) => {
     if (sortBy === "price") {
-      const priceA = a.discount_price ?? a.price;
-      const priceB = b.discount_price ?? b.price;
+      const priceA = effectivePrice(a.price, a.discount_price);
+      const priceB = effectivePrice(b.price, b.discount_price);
       return priceA - priceB;
     } else if (sortBy === "title") {
       return a.title.localeCompare(b.title);
@@ -184,12 +185,14 @@ export default function DashboardClient({ initialListings }: DashboardClientProp
   const handleStartEdit = (l: Listing) => {
     setEditingId(l.id);
     setEditTitle(l.title);
-    setEditPrice(l.price);
-    setEditDiscountPrice(l.discount_price ?? null);
+    setEditPrice(toIntPrice(l.price) ?? 0);
+    setEditDiscountPrice(toIntPrice(l.discount_price));
   };
 
   const handleSaveEdit = async () => {
-    if (editDiscountPrice !== null && editDiscountPrice >= editPrice) {
+    const cleanPrice = toIntPrice(editPrice) ?? 0;
+    const cleanDiscount = toIntPrice(editDiscountPrice);
+    if (cleanDiscount !== null && cleanDiscount >= cleanPrice) {
       pushToast("Le prix réduit doit être inférieur au prix normal.", "warning");
       return;
     }
@@ -198,15 +201,15 @@ export default function DashboardClient({ initialListings }: DashboardClientProp
       try {
         await api.post(`/dashboard/listings/${editingId}/inline-edit`, {
           title: editTitle,
-          price: editPrice,
-          discount_price: editDiscountPrice
+          price: cleanPrice,
+          discount_price: cleanDiscount
         });
         
         setListings(listings.map(l => l.id === editingId ? {
           ...l,
           title: editTitle,
-          price: editPrice,
-          discount_price: editDiscountPrice
+          price: cleanPrice,
+          discount_price: cleanDiscount
         } : l));
         setEditingId(null);
         pushToast("Annonce mise à jour avec succès");
@@ -360,8 +363,11 @@ export default function DashboardClient({ initialListings }: DashboardClientProp
       
       setListings(listings.map(l => {
         if (selectedIds.includes(l.id)) {
-          const discounted = l.price * (1 - pct / 100);
-          return { ...l, discount_price: Math.round(discounted * 100) / 100 };
+          const basePrice = toIntPrice(l.price) ?? 0;
+          if (basePrice <= 0) return l;
+          const rawDiscount = Math.round(basePrice * (1 - pct / 100));
+          const discount = rawDiscount >= basePrice ? basePrice - 1 : Math.max(0, rawDiscount);
+          return { ...l, discount_price: discount };
         }
         return l;
       }));
@@ -755,15 +761,19 @@ export default function DashboardClient({ initialListings }: DashboardClientProp
                               <div className="flex flex-col gap-1 w-24">
                                 <input 
                                   type="number" 
+                                  step="1"
+                                  min="0"
                                   value={editPrice} 
-                                  onChange={(e) => setEditPrice(parseFloat(e.target.value) || 0)} 
+                                  onChange={(e) => setEditPrice(parseInt(e.target.value, 10) || 0)} 
                                   placeholder="Normal" 
                                   className="w-full text-xs py-1 border border-gray-300 rounded px-2"
                                 />
                                 <input 
                                   type="number" 
+                                  step="1"
+                                  min="0"
                                   value={editDiscountPrice ?? ""} 
-                                  onChange={(e) => setEditDiscountPrice(e.target.value ? parseFloat(e.target.value) : null)} 
+                                  onChange={(e) => setEditDiscountPrice(e.target.value ? parseInt(e.target.value, 10) : null)} 
                                   placeholder="Réduit" 
                                   className="w-full text-xs py-1 border border-gray-300 rounded px-2"
                                 />
@@ -775,13 +785,13 @@ export default function DashboardClient({ initialListings }: DashboardClientProp
                             ) : (
                               <div className="flex items-center gap-1.5 group">
                                 <div>
-                                  {l.discount_price ? (
+                                  {hasValidDiscount(l.price, l.discount_price) ? (
                                     <>
-                                      <span className="text-[10px] text-gray-400 line-through mr-1">{Number(l.price).toFixed(2)}</span>
-                                      <span className="font-extrabold text-[#6D28D9] text-sm block">{Number(l.discount_price).toFixed(2)} MAD</span>
+                                      <span className="text-[10px] text-gray-400 line-through mr-1">{formatMadPrice(l.price)}</span>
+                                      <span className="font-extrabold text-[#6D28D9] text-sm block">{formatMadPrice(l.discount_price)} MAD</span>
                                     </>
                                   ) : (
-                                    <span className="font-extrabold text-gray-900 text-sm block">{Number(l.price).toFixed(2)} MAD</span>
+                                    <span className="font-extrabold text-gray-900 text-sm block">{formatMadPrice(l.price)} MAD</span>
                                   )}
                                 </div>
                                 <button 

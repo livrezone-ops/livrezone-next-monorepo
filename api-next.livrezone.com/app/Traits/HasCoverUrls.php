@@ -38,7 +38,7 @@ trait HasCoverUrls
             return false;
         }
 
-        foreach (self::USER_COVER_DIRS as $dir) {
+        foreach (['book-covers/user-uploads', 'covers/users'] as $dir) {
             if (str_starts_with($coverPath, $dir.'/')) {
                 return true;
             }

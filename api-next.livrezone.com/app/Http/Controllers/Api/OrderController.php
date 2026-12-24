@@ -27,7 +27,8 @@ class OrderController extends Controller
         ]);
         $perPage = min(max((int) $request->get('limit', 12), 1), 50);
 
-        $demandes = $this->orderService->getPublicDemandes($filters, $perPage, $request->user());
+        $viewer = $request->user() ?? $request->user('sanctum');
+        $demandes = $this->orderService->getPublicDemandes($filters, $perPage, $viewer);
 
         return response()->json($demandes);
     }

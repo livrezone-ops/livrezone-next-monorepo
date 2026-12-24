@@ -30,26 +30,31 @@ class AppServiceProvider extends ServiceProvider
 
         Listing::observe(ListingObserver::class);
 
-        RateLimiter::for('catalogue', function (Request $request) {
-            if (! config('livrezone.anti_scraping.enabled')) {
-                return Limit::none();
-            }
+        RateLimiter::for('catalogue', fn (Request $request) => $this->resolveCatalogueRateLimit(
+            $request,
+            (int) config('livrezone.anti_scraping.max_requests_per_minute'),
+            120,
+            'catalogue'
+        ));
 
-            // Trafic interne = jamais un visiteur : le SSR du front (fetch
-            // serveur → API via le LAN) et les postes du LAN partagent une
-            // poignée d'IPs privées — les brider tuerait le site, pas les bots.
-            $ip = (string) $request->ip();
-            if ($ip === '' || ! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-                return Limit::none();
-            }
-
-            return Limit::perMinute(config('livrezone.anti_scraping.max_requests_per_minute'))->by($ip);
-        });
+        // Autocomplétion typeahead (max 8 titres via Meilisearch) : plafond séparé
+        // pour ne pas consommer le quota catalogue pendant la saisie d'un ISBN.
+        RateLimiter::for('autocomplete', fn (Request $request) => $this->resolveCatalogueRateLimit(
+            $request,
+            max(60, (int) config('livrezone.anti_scraping.max_requests_per_minute')),
+            120,
+            'autocomplete'
+        ));
 
         // Sitemaps XML + annuaire éditeurs : consommés par le serveur Next (et
-        // Google ne les télécharge jamais directement), throttle confortable
-        // indépendant du flag anti-scraping.
+        // Google ne les télécharge jamais directement). Le SSR Docker (172.17.x)
+        // doit être exempté comme pour le catalogue, sinon les pages /books/editeurs/*
+        // reçoivent 429 → faux 404 quand Next.js dépasse 60 req/min.
         RateLimiter::for('sitemap', function (Request $request) {
+            if ($this->isInternalIp($request)) {
+                return Limit::none();
+            }
+
             return Limit::perMinute(60)->by($request->ip());
         });
 
@@ -63,5 +68,45 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('auth', function (Request $request) {
             return Limit::perMinute(5)->by($request->string('email').'|'.$request->ip());
         });
+    }
+
+    /**
+     * Calcule la limite anti-scraping pour le catalogue ou l'autocomplétion :
+     * - trafic interne (SSR / LAN) exempté ;
+     * - utilisateurs connectés (Sanctum) sur quota élargi ;
+     * - visiteurs anonymes sur le plafond public par IP.
+     */
+    private function resolveCatalogueRateLimit(
+        Request $request,
+        int $anonymousPerMinute,
+        int $authenticatedPerMinute,
+        string $bucket
+    ): Limit {
+        if (! config('livrezone.anti_scraping.enabled')) {
+            return Limit::none();
+        }
+
+        // Trafic interne = jamais un visiteur : le SSR du front (fetch
+        // serveur → API via le LAN) et les postes du LAN partagent une
+        // poignée d'IPs privées — les brider tuerait le site, pas les bots.
+        if ($this->isInternalIp($request)) {
+            return Limit::none();
+        }
+
+        if ($user = $request->user('sanctum')) {
+            return Limit::perMinute($authenticatedPerMinute)->by("{$bucket}:user:{$user->id}");
+        }
+
+        return Limit::perMinute($anonymousPerMinute)->by("{$bucket}:ip:{$request->ip()}");
+    }
+
+    /**
+     * Retourne true si l'IP cliente est vide, privée (LAN / Docker) ou réservée.
+     */
+    private function isInternalIp(Request $request): bool
+    {
+        $ip = (string) $request->ip();
+
+        return $ip === '' || ! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
     }
 }

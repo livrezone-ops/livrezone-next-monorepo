@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\Subject;
+use App\Support\Isbn;
 use Illuminate\Http\Request;
 
 class BookCatalogueService
@@ -31,6 +32,12 @@ class BookCatalogueService
         $page = max(1, $request->integer('page', 1));
 
         $search = trim($request->get('search', ''));
+        if ($search !== '') {
+            $resolvedIsbn = Isbn::resolveSearchQuery($search);
+            if ($resolvedIsbn['mode'] !== 'text') {
+                $search = $resolvedIsbn['value'];
+            }
+        }
         $field = $request->get('field', 'all');
         // Filtre auteur (04/09/2026) : les noms d'auteurs du front pointent vers
         // /books?author={nom} — la box de recherche du front reste VIDE. Côté
@@ -222,6 +229,12 @@ class BookCatalogueService
     private function applyCrossFilters($builder, Request $request, array $exclude = []): void
     {
         $search = trim($request->get('search', ''));
+        if ($search !== '') {
+            $resolvedIsbn = Isbn::resolveSearchQuery($search);
+            if ($resolvedIsbn['mode'] !== 'text') {
+                $search = $resolvedIsbn['value'];
+            }
+        }
         $field = $request->get('field', 'all');
 
         if ($search !== '' && $field === 'isbn') {

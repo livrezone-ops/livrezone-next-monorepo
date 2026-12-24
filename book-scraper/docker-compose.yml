@@ -1,0 +1,24 @@
+# Microservice Python book-scraper (Daemon Docker ROOTLESS user 1001)
+# Connecté au réseau livrezone_www pour être appelé par php-fpm-8.5 via http://book-scraper:8000
+#
+# Commandes :
+#   sudo -n DOCKER_HOST=unix:///run/user/1001/docker.sock docker compose -f \
+#     /home/livrezone/docker-data/volumes/livrezone_html_data/_data/book-scraper/docker-compose.yml up -d --build
+
+services:
+  book-scraper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: livrezone-book-scraper:latest
+    container_name: book-scraper
+    restart: unless-stopped
+    env_file:
+      - .env
+    networks:
+      - livrezone_www
+
+networks:
+  livrezone_www:
+    external: true
+    name: livrezone_www

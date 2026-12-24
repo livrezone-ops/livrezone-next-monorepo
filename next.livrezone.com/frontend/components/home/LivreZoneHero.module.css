@@ -55,7 +55,7 @@
 .slide[dir="rtl"] .content {
   align-items: flex-end;
   text-align: right;
-  font-family: var(--font-noto-kufi-arabic), "Noto Kufi Arabic", sans-serif;
+  font-family: var(--font-noto-kufi-arabic), var(--font-noto-sans), "Noto Kufi Arabic", sans-serif;
 }
 
 .slide[dir="rtl"] .title {
@@ -73,7 +73,7 @@
 
 .slide[dir="rtl"] .primaryButton,
 .slide[dir="rtl"] .secondaryButton {
-  font-family: var(--font-noto-kufi-arabic), "Noto Kufi Arabic", sans-serif;
+  font-family: var(--font-noto-kufi-arabic), var(--font-noto-sans), "Noto Kufi Arabic", sans-serif;
   font-size: 0.98rem;
   letter-spacing: 0;
 }

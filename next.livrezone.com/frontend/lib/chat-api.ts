@@ -25,6 +25,7 @@ export interface ChatThread {
   last_message?: ChatLastMessage | null;
   last_message_at?: string | null;
   unread_count: number;
+  is_pinned?: boolean;
 }
 
 export interface ChatThreadListResponse {
@@ -45,6 +46,7 @@ export interface ChatMessage {
 
 export interface ChatThreadDetail {
   id: number;
+  is_pinned?: boolean;
   other_user: ChatUser;
   messages: ChatMessage[];
 }
@@ -101,6 +103,15 @@ export async function deleteMessage(
   messageId: number
 ): Promise<void> {
   await api.post(`/chat/threads/${threadId}/messages/${messageId}/delete`);
+}
+
+export async function togglePinThread(
+  threadId: number
+): Promise<{ is_pinned: boolean; message: string }> {
+  const { data } = await api.post<{ is_pinned: boolean; message: string }>(
+    `/chat/threads/${threadId}/pin`
+  );
+  return data;
 }
 
 export async function deleteThread(threadId: number): Promise<void> {

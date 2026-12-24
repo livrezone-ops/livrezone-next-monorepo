@@ -2,9 +2,11 @@
 
 import React from "react";
 import Link from "next/link";
-import { Heart, ShoppingCart, MapPin, BookOpen } from "lucide-react";
+import { Heart, ShoppingCart, MapPin, BookOpen, Clock } from "lucide-react";
 import SmartCoverImage from "./SmartCoverImage";
 import { useCommerce, type StoreListing } from "@/lib/commerce-store";
+import { formatMadPrice, hasValidDiscount, toIntPrice } from "@/lib/price";
+import { formatPublishedAgo } from "@/lib/date";
 
 interface BookCardProps {
   title: string;
@@ -15,6 +17,8 @@ interface BookCardProps {
   condition?: "neuf" | "occas" | string | null;
   url: string;
   city?: string | null;
+  publishedAt?: string | null;
+  createdAt?: string | null;
   listingId?: number;
   listing?: Partial<StoreListing>;
 }
@@ -28,28 +32,25 @@ export default function BookCard({
   condition = null,
   url = "#",
   city = null,
+  publishedAt = null,
+  createdAt = null,
   listingId,
   listing,
 }: BookCardProps) {
   const { isInWishlist, isInCart, toggleWishlist, addToCart } = useCommerce();
+  const publishedLabel = formatPublishedAgo(publishedAt, createdAt);
   
-  // Format prices
-  const formatPrice = (val: number) => {
-    return new Intl.NumberFormat("fr-FR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(val);
-  };
-
-  const hasDiscount = discountPrice !== null && discountPrice < price;
+  const numericPrice = toIntPrice(price) ?? 0;
+  const numericDiscount = toIntPrice(discountPrice);
+  const hasDiscount = hasValidDiscount(numericPrice, numericDiscount);
 
   // Listing construit pour les actions wishlist/panier (requiert un listingId).
   const targetListing: StoreListing | null = listingId
     ? {
         id: listingId,
         title,
-        price,
-        discountPrice: hasDiscount ? discountPrice : null,
+        price: numericPrice,
+        discountPrice: hasDiscount ? numericDiscount : null,
         cover: cover ?? null,
         city: city ?? null,
         ...(listing ?? {}),
@@ -155,27 +156,39 @@ export default function BookCard({
         
         {/* Price Tag */}
         <div className="mt-1 flex items-baseline gap-2">
-          {hasDiscount ? (
+          {hasDiscount && numericDiscount !== null ? (
             <>
               <div className="text-[17px] font-black text-[#F97316]">
-                {formatPrice(discountPrice!)} <span className="text-[10px] font-medium text-gray-600">MAD</span>
+                {formatMadPrice(numericDiscount)} <span className="text-[10px] font-medium text-gray-600">MAD</span>
               </div>
               <div className="text-[12px] font-semibold text-gray-400 line-through">
-                {formatPrice(price)}
+                {formatMadPrice(numericPrice)}
               </div>
             </>
           ) : (
             <div className="text-[17px] font-black text-gray-950">
-              {formatPrice(price)} <span className="text-[10px] font-medium text-gray-600">MAD</span>
+              {formatMadPrice(numericPrice)} <span className="text-[10px] font-medium text-gray-600">MAD</span>
             </div>
           )}
         </div>
 
-        {/* City Location */}
-        {city && (
-          <div className="mt-1.5 text-[11px] text-gray-500 flex items-center gap-1">
-            <MapPin className="w-3.5 h-3.5 text-gray-400" />
-            <span className="truncate">{city}</span>
+        {/* City Location & Publication Age */}
+        {(city || publishedLabel) && (
+          <div className="mt-1.5 text-[11px] text-gray-500 flex items-center justify-between gap-2">
+            {city ? (
+              <div className="flex items-center gap-1 min-w-0">
+                <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                <span className="truncate">{city}</span>
+              </div>
+            ) : (
+              <span />
+            )}
+            {publishedLabel && (
+              <div className="flex items-center gap-1 text-gray-400 shrink-0 whitespace-nowrap">
+                <Clock className="w-3 h-3 text-gray-400 shrink-0" />
+                <span>{publishedLabel}</span>
+              </div>
+            )}
           </div>
         )}
       </div>

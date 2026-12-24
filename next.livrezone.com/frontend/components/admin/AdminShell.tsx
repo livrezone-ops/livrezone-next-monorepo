@@ -4,12 +4,16 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BarChart3,
   BookOpen,
   CreditCard,
+  Library,
   Search,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -65,10 +69,14 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
 
   const navItems: NavItem[] = [
     { href: "/admin", label: "Annonces", icon: BookOpen, badge: pendingBadges.listings },
+    { href: "/admin/books", label: "Catalogue Livres", icon: Library },
+    { href: "/admin/stats", label: "Statistiques", icon: BarChart3 },
+    { href: "/admin/securite", label: "Sécurité & Attaques", icon: ShieldAlert },
     { href: "/admin/demandes", label: "Demandes", icon: Search, badge: pendingBadges.demandes },
     { href: "/admin/utilisateurs", label: "Utilisateurs", icon: Users },
     { href: "/admin/paiements", label: "Paiements & Promos", icon: CreditCard },
     { href: "/admin/hero", label: "Messages Hero", icon: Settings2 },
+    { href: "/admin/marketing", label: "Studio Affiches", icon: Sparkles },
   ];
 
   const renderItem = (item: NavItem) => {

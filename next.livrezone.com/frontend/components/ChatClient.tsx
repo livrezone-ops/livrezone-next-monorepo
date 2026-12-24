@@ -9,6 +9,7 @@ import {
   Loader2,
   Pencil,
   Trash2,
+  Pin,
 } from "lucide-react";
 import {
   listThreads,
@@ -18,6 +19,7 @@ import {
   updateMessage,
   deleteMessage,
   deleteThread,
+  togglePinThread,
   type ChatThread,
   type ChatMessage,
 } from "@/lib/chat-api";
@@ -323,6 +325,22 @@ export default function ChatClient() {
     },
   });
 
+  // Épinglage / désépinglage d'une conversation (synchronisé mobile + web).
+  const pinThreadMutation = useMutation({
+    mutationFn: (threadId: number) => togglePinThread(threadId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chat", "threads"] });
+      if (selectedThreadId) {
+        queryClient.invalidateQueries({
+          queryKey: ["chat", "thread", selectedThreadId],
+        });
+      }
+    },
+    onError: () => {
+      pushToast("Impossible de modifier l'épinglage.", "error");
+    },
+  });
+
   // Suppression d'une conversation entière.
   const deleteThreadMutation = useMutation({
     mutationFn: (threadId: number) => deleteThread(threadId),
@@ -466,8 +484,11 @@ export default function ChatClient() {
                         )}
                       </div>
                       <div className="hidden lg:block min-w-0 flex-1">
-                        <p className="text-[13px] font-bold text-gray-900 truncate">
-                          {thread.other_user.nickname}
+                        <p className="text-[13px] font-bold text-gray-900 truncate flex items-center gap-1">
+                          {thread.is_pinned && (
+                            <Pin className="h-3 w-3 text-[#6D28D9] shrink-0" />
+                          )}
+                          <span className="truncate">{thread.other_user.nickname}</span>
                         </p>
                         <p
                           className={`text-[12px] truncate ${
@@ -486,14 +507,28 @@ export default function ChatClient() {
                           {formatDate(thread.last_message_at)}
                         </span>
                       )}
-                      <button
-                        onClick={() => handleDeleteThread(thread.id)}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-all cursor-pointer"
-                        aria-label="Supprimer la conversation"
-                        title="Supprimer la conversation"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          onClick={() => pinThreadMutation.mutate(thread.id)}
+                          className={`p-1 rounded-md transition-all cursor-pointer ${
+                            thread.is_pinned
+                              ? "text-[#6D28D9] bg-violet-50 hover:bg-violet-100"
+                              : "opacity-0 group-hover:opacity-100 text-gray-400 hover:text-[#6D28D9] hover:bg-violet-50"
+                          }`}
+                          aria-label={thread.is_pinned ? "Désépingler la conversation" : "Épingler la conversation"}
+                          title={thread.is_pinned ? "Désépingler" : "Épingler"}
+                        >
+                          <Pin className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteThread(thread.id)}
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-all cursor-pointer"
+                          aria-label="Supprimer la conversation"
+                          title="Supprimer la conversation"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </li>
@@ -535,14 +570,28 @@ export default function ChatClient() {
                     </span>
                   </div>
                 )}
-                <button
-                  onClick={() => handleDeleteThread(selectedThreadId as number)}
-                  className="ml-auto p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                  aria-label="Supprimer la conversation"
-                  title="Supprimer la conversation"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                <div className="ml-auto flex items-center gap-1">
+                  <button
+                    onClick={() => pinThreadMutation.mutate(selectedThreadId as number)}
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      detail?.data.is_pinned
+                        ? "text-[#6D28D9] bg-violet-100 hover:bg-violet-200"
+                        : "text-gray-400 hover:text-[#6D28D9] hover:bg-violet-50"
+                    }`}
+                    aria-label={detail?.data.is_pinned ? "Désépingler la conversation" : "Épingler la conversation"}
+                    title={detail?.data.is_pinned ? "Désépingler" : "Épingler"}
+                  >
+                    <Pin className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() => handleDeleteThread(selectedThreadId as number)}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                    aria-label="Supprimer la conversation"
+                    title="Supprimer la conversation"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Messages */}

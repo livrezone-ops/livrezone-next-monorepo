@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Scout\Searchable;
 
@@ -63,6 +64,14 @@ class Listing extends Model
                     @unlink($full);
                 }
             }
+
+            // SQL cascadeOnDelete ne déclenche pas ListingImage::deleting :
+            // on nettoie donc explicitement les fichiers galerie sur le disque public.
+            foreach ($listing->images()->get(['id', 'path']) as $image) {
+                if (static::isUserUploadedCover($image->path)) {
+                    Storage::disk('public')->delete($image->path);
+                }
+            }
         });
     }
 
@@ -103,10 +112,11 @@ class Listing extends Model
     ];
 
     protected $casts = [
-        'price' => 'decimal:2',
-        'discount_price' => 'decimal:2',
-        'pack_price' => 'decimal:2',
-        'pack_discount_price' => 'decimal:2',
+        'price' => 'integer',
+        'discount_price' => 'integer',
+        'pack_price' => 'integer',
+        'pack_discount_price' => 'integer',
+        'effective_price' => 'integer',
         'submitted_at' => 'datetime',
         'reviewed_at' => 'datetime',
         'published_at' => 'datetime',
@@ -269,6 +279,11 @@ class Listing extends Model
     public function language()
     {
         return $this->belongsTo(Language::class);
+    }
+
+    public function images()
+    {
+        return $this->hasMany(ListingImage::class)->orderBy('sort_order')->orderBy('id');
     }
 
     public function packItems()

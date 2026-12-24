@@ -34,18 +34,25 @@ ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
-    OG_CACHE_DIR=/var/cache/livrezone-og
-COPY --from=builder /app/public ./public
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
-# Cache disque des images OG (rendu satori une fois par version d'annonce) ;
-# le conteneur de prod monte un volume nommé sur ce chemin (deploy.sh).
-RUN mkdir -p /var/cache/livrezone-og && chown node:node /var/cache/livrezone-og
+    OG_CACHE_DIR=/var/cache/livrezone-og \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
 # Chromium headless : moteur de rendu des cartes OG (lib/og-render.ts via
 # puppeteer-core) — qualité typographique « outil pro » impossible avec
 # satori/resvg (retour propriétaire 19/09). --no-sandbox : conteneur non root.
-RUN apk add --no-cache chromium
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+# Cache disque des images OG (rendu satori une fois par version d'annonce) ;
+# le conteneur de prod monte un volume nommé sur ce chemin (deploy.sh).
+# Placé avant les COPY --from=builder pour conserver le cache Docker entre builds.
+RUN apk add --no-cache chromium font-noto-arabic \
+ && mkdir -p /var/cache/livrezone-og \
+ && chown node:node /var/cache/livrezone-og
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+# Pré-créer /app/.next/cache en node:node : sans cela, le montage du volume
+# nommé sur /app/.next/cache/images crée le dossier parent en root:root et
+# bloque /app/.next/cache/fetch-cache (EACCES) sous USER node.
+RUN mkdir -p /app/.next/cache/images /app/.next/cache/fetch-cache \
+ && chown -R node:node /app/.next/cache
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

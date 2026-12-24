@@ -11,6 +11,7 @@ use App\Services\Referral\ReferralSettings;
 use App\Services\Referral\ReferralTrackingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -69,7 +70,7 @@ class ReferralController extends Controller
             ReferralTrackingService::COOKIE_NAME,
             $code,
             $this->settings->cookieDays() * 24 * 60,
-            '/', null, true, true, false, 'lax'
+            '/', config('session.domain'), true, true, false, 'lax'
         );
     }
 
@@ -93,11 +94,35 @@ class ReferralController extends Controller
 
     /**
      * Espace parrainage de l'utilisateur connecté : lien, compteurs
-     * (shares/inscriptions), paliers avec progression %, récompenses.
+     * (shares/inscriptions/solde), paliers avec progression %, récompenses.
      */
     public function me(Request $request): JsonResponse
     {
         return response()->json($this->rewards->overview($request->user()));
+    }
+
+    /**
+     * Échange explicite d'un palier : consomme les parrainages du solde
+     * disponible et livre immédiatement la récompense (coupon frais 30 j ou jours Premium).
+     */
+    public function redeem(Request $request, ReferralReward $reward): JsonResponse
+    {
+        $grant = $this->rewards->redeem($request->user(), $reward);
+
+        return response()->json([
+            'message' => "Récompense « {$reward->name} » activée !",
+            'grant' => [
+                'id' => $grant->id,
+                'reward_name' => $reward->name,
+                'reward_label' => $reward->rewardLabel(),
+                'reward_type' => $reward->reward_type,
+                'signups_spent' => (int) $grant->signups_spent,
+                'status' => $grant->status,
+                'granted_at' => $grant->granted_at?->toIso8601String(),
+                'delivery' => is_array($grant->delivery) ? Arr::except($grant->delivery, ['file_path']) : null,
+            ],
+            'overview' => $this->rewards->overview($request->user()->fresh()),
+        ], 201);
     }
 
     /**

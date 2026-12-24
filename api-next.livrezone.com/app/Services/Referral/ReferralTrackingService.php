@@ -28,8 +28,8 @@ class ReferralTrackingService
     /** Alphabet sans ambiguïté pour les codes (pas de 0/O/1/I/L). */
     private const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
-    /** UA / signatures de clients non humains : visite jamais comptée. */
-    private const BOT_PATTERN = '/(bot|crawl|spider|slurp|headless|phantom|curl|wget|python-requests|python-urllib|java\/|apache-httpclient|go-http|libwww|httpclient|scrapy|puppeteer|playwright|monitor|uptime|pingdom|lighthouse)/i';
+    /** UA / signatures de clients non humains (inclut les previews réseaux sociaux) : visite jamais comptée. */
+    private const BOT_PATTERN = '/(^whatsapp\/|bot|crawl|spider|slurp|headless|phantom|curl|wget|python-requests|python-urllib|java\/|apache-httpclient|go-http|libwww|httpclient|scrapy|puppeteer|playwright|monitor|uptime|pingdom|lighthouse|facebookexternalhit|facebot|twitterbot|linkedinbot|discordbot|slackbot)/i';
 
     public function __construct(
         private readonly ReferralSettings $settings,

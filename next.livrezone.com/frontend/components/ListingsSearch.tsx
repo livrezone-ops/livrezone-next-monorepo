@@ -12,6 +12,8 @@ import {
   List as ListIcon,
 } from "lucide-react";
 import BookCard from "./BookCard";
+import { formatMadPrice, hasValidDiscount, toIntPrice } from "@/lib/price";
+import { formatPublishedAgo } from "@/lib/date";
 import {
   buildListingPath,
   resolveListingCover,
@@ -243,12 +245,14 @@ export default function ListingsSearch({
                         : l.book.authors
                       : null
                   }
-                  price={Number(l.price)}
-                  discountPrice={l.discount_price != null ? Number(l.discount_price) : null}
+                  price={toIntPrice(l.price) ?? 0}
+                  discountPrice={toIntPrice(l.discount_price)}
                   cover={resolveListingCover(l)}
                   condition={l.book_condition}
                   url={buildListingPath(l)}
                   city={l.user?.profile?.city?.name || null}
+                  publishedAt={l.published_at}
+                  createdAt={l.created_at}
                   listingId={l.id}
                   listing={{
                     isbn: l.isbn_13 || l.book?.isbn_13 || null,
@@ -302,11 +306,11 @@ function ArticleListRow({ listing }: { listing: ListingSummary }) {
       ? listing.book.authors.join(", ")
       : listing.book.authors
     : null;
-  const price = Number(listing.price);
-  const discountPrice =
-    listing.discount_price != null ? Number(listing.discount_price) : null;
-  const hasDiscount = discountPrice !== null && discountPrice < price;
+  const price = toIntPrice(listing.price) ?? 0;
+  const discountPrice = toIntPrice(listing.discount_price);
+  const hasDiscount = hasValidDiscount(price, discountPrice);
   const city = listing.user?.profile?.city?.name || null;
+  const publishedLabel = formatPublishedAgo(listing.published_at, listing.created_at);
 
   return (
     <a
@@ -340,23 +344,22 @@ function ArticleListRow({ listing }: { listing: ListingSummary }) {
               hasDiscount ? "text-[#F97316]" : "text-gray-950"
             }`}
           >
-            {new Intl.NumberFormat("fr-FR", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            }).format(hasDiscount ? discountPrice! : price)}{" "}
+            {formatMadPrice(hasDiscount ? discountPrice : price)}{" "}
             <span className="text-[10px] font-medium text-gray-600">MAD</span>
           </div>
           {hasDiscount && (
             <span className="text-xs font-medium text-gray-400 line-through">
-              {new Intl.NumberFormat("fr-FR", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              }).format(price)}
+              {formatMadPrice(price)}
             </span>
           )}
         </div>
       </div>
-      {city && <span className="text-xs text-gray-500 flex-shrink-0 hidden sm:block">{city}</span>}
+      {(city || publishedLabel) && (
+        <div className="text-xs text-gray-500 flex-shrink-0 hidden sm:flex flex-col items-end gap-0.5">
+          {city && <span>{city}</span>}
+          {publishedLabel && <span className="text-[11px] text-gray-400 whitespace-nowrap">{publishedLabel}</span>}
+        </div>
+      )}
     </a>
   );
 }

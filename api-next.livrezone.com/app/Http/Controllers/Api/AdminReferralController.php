@@ -118,9 +118,10 @@ class AdminReferralController extends Controller
             'condition_type' => ['required', Rule::in(ReferralReward::CONDITION_TYPES)],
             'reward_type' => ['required', Rule::in(ReferralReward::REWARD_TYPES)],
             'reward_payload' => 'required|array',
-            'reward_payload.days' => 'required_if:reward_type,pro_days|integer|min:1|max:365',
+            'reward_payload.days' => 'required_if:reward_type,pro_days,premium_days|integer|min:1|max:365',
             'reward_payload.percent' => 'required_if:reward_type,percent_discount|numeric|min:1|max:100',
-            'reward_payload.scope' => 'nullable|in:monthly,yearly',
+            'reward_payload.scope' => 'nullable|in:monthly,semiannual,yearly',
+            'reward_payload.plan' => 'nullable|in:pro,premium',
             'reward_payload.amount' => 'required_if:reward_type,coupon|numeric|min:0.01|max:100000',
             'reward_payload.title' => 'nullable|string|max:200',
             'reward_payload.file_path' => 'nullable|string|max:500',
@@ -189,7 +190,7 @@ class AdminReferralController extends Controller
 
         $paginator = $query->paginate($validated['per_page'] ?? 25, [
             'id', 'user_id', 'nickname', 'referral_code', 'referral_shares_count',
-            'referral_signups_count', 'referral_blocked_at',
+            'referral_signups_count', 'referral_signups_spent', 'referral_blocked_at',
         ]);
 
         $paginator->getCollection()->transform(fn (Profile $profile) => [
@@ -201,6 +202,8 @@ class AdminReferralController extends Controller
             'referral_code' => $profile->referral_code,
             'referral_shares_count' => (int) $profile->referral_shares_count,
             'referral_signups_count' => (int) $profile->referral_signups_count,
+            'referral_signups_spent' => (int) $profile->referral_signups_spent,
+            'referral_signups_available' => $this->rewards->availableSignups($profile),
             'referral_blocked_at' => $profile->referral_blocked_at?->toIso8601String(),
         ]);
 
@@ -248,35 +251,31 @@ class AdminReferralController extends Controller
     }
 
     /**
-     * Annule une récompense (fraude avérée). Le Pro/coupon déjà consommé ne
-     * peut être repris automatiquement : ajuster l'abonnement via les outils
-     * admin existants si nécessaire.
+     * Annule une récompense (fraude avérée) : désactive le coupon non utilisé
+     * et recrédite les parrainages consommés au solde disponible.
      */
     public function cancelGrant(Request $request, ReferralRewardGrant $grant): JsonResponse
     {
         $validated = $request->validate(['reason' => 'nullable|string|max:500']);
 
-        $grant->update([
-            'status' => ReferralRewardGrant::STATUS_CANCELLED,
-            'delivery' => array_merge($grant->delivery ?? [], ['cancel_reason' => $validated['reason'] ?? null]),
-        ]);
+        $cancelled = $this->rewards->cancelGrant($grant, $validated['reason'] ?? null);
 
-        return response()->json(['grant' => $grant->fresh()]);
+        return response()->json(['grant' => $cancelled]);
     }
 
     /**
-     * Relance l'évaluation des paliers d'un parrain (après revue d'un cap
-     * anti-abus atteint, ou correction manuelle).
+     * Relance la détection des paliers éligibles d'un parrain (notification
+     * uniquement — le parrain reste libre de choisir sa récompense).
      */
     public function evaluateUser(User $user): JsonResponse
     {
-        $granted = $this->rewards->evaluate($user);
+        $eligible = $this->rewards->evaluate($user);
 
         return response()->json([
-            'message' => count($granted).' récompense(s) accordée(s).',
-            'granted' => collect($granted)->map(fn ($g) => [
-                'id' => $g->id,
-                'reward' => $g->reward?->name,
+            'message' => count($eligible).' palier(s) éligible(s) (au choix du parrain).',
+            'eligible' => collect($eligible)->map(fn ($reward) => [
+                'id' => $reward->id,
+                'name' => $reward->name,
             ]),
         ]);
     }

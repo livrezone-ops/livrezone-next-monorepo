@@ -11,6 +11,12 @@
 /infra-umami/pgdata/
 /infra-umami/.env
 
+# Microservice Python : book-scraper — code versionné, secrets dans .env ignorés
+!/book-scraper/
+/book-scraper/.env
+/book-scraper/__pycache__/
+/book-scraper/**/__pycache__/
+
 # CI GitHub Actions
 !/.github/
 

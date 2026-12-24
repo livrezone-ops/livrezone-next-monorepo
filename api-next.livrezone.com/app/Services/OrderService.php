@@ -32,6 +32,26 @@ class OrderService
      */
     public function getPublicDemandes(array $filters = [], int $perPage = 12, ?User $viewer = null): array
     {
+        if (! $this->canViewDemandes($viewer)) {
+            return [
+                'current_page' => 1,
+                'data' => [],
+                'last_page' => 1,
+                'per_page' => $perPage,
+                'total' => 0,
+                'can_view_demandes' => false,
+                'facets' => ['categories' => [], 'languages' => [], 'cities' => []],
+            ];
+        }
+
+        // Pour un compte Pro, applique le délai PRO_NOTIFICATION_DELAY_HOURS
+        // directement dans la requête SQL afin que total, data et le badge
+        // mobile respectent exactement la même règle de diffusion.
+        $threshold = $this->subscriptionService->getDemandesVisibilityThreshold($viewer?->profile, $viewer);
+        if ($threshold !== null) {
+            return $this->getPublicDemandesFallback($filters, $perPage, $viewer, $threshold);
+        }
+
         $search = trim($filters['search'] ?? '');
 
         $categoryIds = $this->filterService->resolveCategoryIds($filters);
@@ -124,30 +144,30 @@ class OrderService
 
     /**
      * Indique si le viewer peut consulter les demandes de livres.
-     * Free : non. Pro / Premium : oui.
+     * Free : non. Pro / Premium / Admin : oui.
      */
     public function canViewDemandes(?User $viewer): bool
     {
-        return $this->subscriptionService->canViewDemandes($viewer?->profile);
+        return $this->subscriptionService->canViewDemandes($viewer?->profile, $viewer);
     }
 
     /**
      * Applique la règle de visibilité des demandes selon l'abonnement du viewer :
      * - Free    : aucune demande visible.
      * - Pro     : uniquement les demandes publiées depuis plus de PRO_NOTIFICATION_DELAY_HOURS.
-     * - Premium : toutes les demandes publiées.
+     * - Premium / Admin : toutes les demandes publiées.
      */
     private function applyVisibility(AbstractPaginator $paginator, ?User $viewer): void
     {
         $profile = $viewer?->profile;
 
-        if (! $this->subscriptionService->canViewDemandes($profile)) {
+        if (! $this->subscriptionService->canViewDemandes($profile, $viewer)) {
             $paginator->setCollection(collect());
 
             return;
         }
 
-        $threshold = $this->subscriptionService->getDemandesVisibilityThreshold($profile);
+        $threshold = $this->subscriptionService->getDemandesVisibilityThreshold($profile, $viewer);
 
         if ($threshold !== null) {
             $filtered = $paginator->getCollection()->filter(function ($order) use ($threshold) {
@@ -206,11 +226,23 @@ class OrderService
      * Repli SQL si Meilisearch est indisponible : demandes publiées filtrées,
      * sans facettes (la liste de villes repasse à vide, mais les demandes restent affichées).
      */
-    private function getPublicDemandesFallback(array $filters, int $perPage, ?User $viewer = null): array
+    private function getPublicDemandesFallback(array $filters, int $perPage, ?User $viewer = null, $threshold = null): array
     {
         $query = Order::query()
             ->with(['book.language', 'category', 'user.profile.city'])
             ->where('status', 'published');
+
+        if ($threshold === null) {
+            $threshold = $this->subscriptionService->getDemandesVisibilityThreshold($viewer?->profile, $viewer);
+        }
+        if ($threshold !== null) {
+            $query->where(function ($q) use ($threshold) {
+                $q->where('published_at', '<=', $threshold)
+                    ->orWhere(function ($q2) use ($threshold) {
+                        $q2->whereNull('published_at')->where('created_at', '<=', $threshold);
+                    });
+            });
+        }
 
         if (! empty($filters['search'])) {
             $search = trim($filters['search']);

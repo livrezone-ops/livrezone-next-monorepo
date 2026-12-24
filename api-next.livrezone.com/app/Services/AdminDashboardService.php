@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\Listing;
 use App\Models\Payment;
+use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -22,7 +24,7 @@ class AdminDashboardService
             'status' => ['nullable', Rule::in(['all', 'active', 'inactive'])],
             'connection' => ['nullable', Rule::in(['all', 'online', 'offline'])],
             'type' => ['nullable', Rule::in(['all', 'free', 'pro', 'premium'])],
-            'sort_by' => ['nullable', Rule::in(['created_at', 'name', 'email', 'last_activity'])],
+            'sort_by' => ['nullable', Rule::in(['created_at', 'name', 'email', 'last_activity', 'subscription_type', 'listings_count'])],
             'sort_dir' => ['nullable', Rule::in(['asc', 'desc'])],
             'limit' => 'nullable|integer',
         ])->validate();
@@ -31,7 +33,7 @@ class AdminDashboardService
         $connection = $data['connection'] ?? 'all';
         $type = $data['type'] ?? 'all';
 
-        $query = User::query()->with('profile.city');
+        $query = User::query()->with('profile.city')->withCount('listings');
 
         if ($status === 'active') {
             $query->where('is_active', true);
@@ -59,9 +61,22 @@ class AdminDashboardService
         }
 
         if (! empty($data['search'])) {
-            $search = $data['search'];
-            $query->where(function ($q) use ($search) {
-                $q->where('users.name', 'like', "%{$search}%")
+            $search = trim((string) $data['search']);
+            $meiliUserIds = [];
+            try {
+                $profileIds = Profile::search($search)->take(300)->keys()->all();
+                if (! empty($profileIds)) {
+                    $meiliUserIds = Profile::whereIn('id', $profileIds)->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+                }
+            } catch (\Throwable $e) {
+                Log::warning('AdminDashboardService Meilisearch indisponible : '.$e->getMessage());
+            }
+
+            $query->where(function ($q) use ($search, $meiliUserIds) {
+                if (! empty($meiliUserIds)) {
+                    $q->whereIn('users.id', $meiliUserIds);
+                }
+                $q->orWhere('users.name', 'like', "%{$search}%")
                     ->orWhere('users.email', 'like', "%{$search}%")
                     ->orWhereHas('profile', function ($pq) use ($search) {
                         $pq->where('nickname', 'like', "%{$search}%");
@@ -70,32 +85,39 @@ class AdminDashboardService
         }
 
         $sortBy = $data['sort_by'] ?? 'created_at';
-        $sortDir = $data['sort_dir'] ?? 'desc';
+        $sortDir = ($data['sort_dir'] ?? 'desc') === 'asc' ? 'ASC' : 'DESC';
 
-        // 'last_activity' n'est pas une colonne réelle : COALESCE entre
-        // le heartbeat et la dernière connexion.
         if ($sortBy === 'last_activity') {
+            $query->orderByRaw("COALESCE(last_activity_at, last_login_at) {$sortDir}");
+        } elseif ($sortBy === 'subscription_type') {
             $query->orderByRaw(
-                'COALESCE(last_activity_at, last_login_at) '.($sortDir === 'asc' ? 'ASC' : 'DESC')
+                "(SELECT CASE p.subscription_type WHEN 'premium' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END FROM profiles p WHERE p.user_id = users.id LIMIT 1) {$sortDir}"
             );
+        } elseif ($sortBy === 'listings_count') {
+            $query->orderBy('listings_count', strtolower($sortDir));
         } else {
-            $query->orderBy($sortBy, $sortDir);
+            $query->orderBy($sortBy, strtolower($sortDir));
         }
 
         $limit = isset($data['limit']) ? (int) $data['limit'] : 20;
         $users = $query->paginate($limit);
 
-        // Comptage groupé des annonces par utilisateur (évite le N+1).
         $userIds = $users->getCollection()->pluck('id')->all();
-        $listingsCounts = Listing::query()
-            ->whereIn('user_id', $userIds)
-            ->groupBy('user_id')
-            ->selectRaw('user_id, COUNT(*) as cnt')
-            ->pluck('cnt', 'user_id');
 
-        // Transformation : on transmet ici le statut « en ligne » via User::isOnline()
-        // (et non plus un calcul inline) pour rester cohérent avec /api/user.
-        $items = $users->getCollection()->map(function (User $user) use ($listingsCounts) {
+        // Dernier paiement validé par utilisateur (période d'abonnement) en une seule requête.
+        $latestPayments = Payment::query()
+            ->whereIn('user_id', $userIds)
+            ->where('status', 'paid')
+            ->orderByDesc('paid_at')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($rows) => $rows->first());
+
+        $items = $users->getCollection()->map(function (User $user) use ($latestPayments) {
+            /** @var Payment|null $pay */
+            $pay = $latestPayments->get($user->id);
+
             return [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -103,7 +125,13 @@ class AdminDashboardService
                 'is_admin' => $user->is_admin,
                 'is_active' => $user->is_active,
                 'profile' => $user->profile,
-                'listings_count' => (int) ($listingsCounts[$user->id] ?? 0),
+                'listings_count' => (int) ($user->listings_count ?? 0),
+                'subscription_period' => $pay ? [
+                    'subscription_type' => $pay->subscription_type,
+                    'period' => $pay->period,
+                    'paid_at' => $pay->paid_at?->toISOString(),
+                    'expires_at' => $pay->expires_at?->toISOString(),
+                ] : null,
                 'last_login_at' => $user->last_login_at,
                 'connection' => [
                     'online' => $user->isOnline(),

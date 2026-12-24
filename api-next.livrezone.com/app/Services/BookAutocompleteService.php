@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Book;
+use App\Support\Isbn;
 use Illuminate\Http\Request;
+use Laravel\Scout\Builder;
 
 class BookAutocompleteService
 {
@@ -33,7 +35,7 @@ class BookAutocompleteService
         }
 
         try {
-            $builder = Book::search($query);
+            $builder = $this->buildSearchQuery($query);
 
             $categoryIds = $this->filterService->resolveCategoryIds($request, ['categories', 'category', 'category_id', 'c']);
             if (! empty($categoryIds)) {
@@ -48,6 +50,31 @@ class BookAutocompleteService
             // Meilisearch indisponible → aucune suggestion (pas de fallback SQL).
             return [];
         }
+    }
+
+    /**
+     * Construit la requête Scout/Meilisearch :
+     * - ISBN complet (13 chiffres, ou ISBN-10 valide converti en ISBN-13) : filtre
+     *   exact `isbn_13 = ...` sans recherche floue ni tolérance aux fautes ;
+     * - Préfixe ISBN-13 (`978`/`979`, 4 à 12 chiffres) ou préfixe ISBN-10 (5 à 9 chiffres,
+     *   préfixé automatiquement par `978`) : recherche normalisée sur l'attribut `isbn_13`
+     *   uniquement (`attributesToSearchOn`) ;
+     * - Autres requêtes (titre, auteur, éditeur, y compris titres courts type "1984") :
+     *   recherche plein texte standard.
+     */
+    private function buildSearchQuery(string $query): Builder
+    {
+        $resolved = Isbn::resolveSearchQuery($query);
+
+        if ($resolved['mode'] === 'exact') {
+            return Book::search('')->where('isbn_13', $resolved['value']);
+        }
+
+        if ($resolved['mode'] === 'prefix') {
+            return Book::search($resolved['value'])->options(['attributesToSearchOn' => ['isbn_13']]);
+        }
+
+        return Book::search($query);
     }
 
     /**

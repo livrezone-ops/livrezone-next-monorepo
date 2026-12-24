@@ -2,9 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessBookOrderNotifications;
+use App\Models\City;
 use App\Models\Order;
+use App\Models\Profile;
 use App\Models\User;
+use App\Notifications\BookOrderedNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 /**
@@ -80,5 +85,122 @@ class AdminOrderTest extends TestCase
             ->postJson("/api/admin/orders/{$order->id}/status", ['action' => 'reject'])
             ->assertOk();
         $this->assertSame('rejected', $order->fresh()->status);
+    }
+
+    public function test_admin_sees_newly_published_orders_immediately_on_demandes(): void
+    {
+        // Force le repli SQL sur SQLite in-memory sans dépendre de Meilisearch.
+        config([
+            'scout.driver' => 'meilisearch',
+            'scout.meilisearch.host' => 'http://127.0.0.1:1',
+        ]);
+
+        $city = City::query()->firstOrCreate(['name' => 'Casablanca']);
+
+        $adminFree = User::factory()->create(['is_admin' => true]);
+        Profile::withoutSyncingToSearch(fn () => Profile::create([
+            'user_id' => $adminFree->id,
+            'subscription_type' => 'free',
+            'city_id' => $city->id,
+        ]));
+
+        $adminPro = User::factory()->create(['is_admin' => true]);
+        Profile::withoutSyncingToSearch(fn () => Profile::create([
+            'user_id' => $adminPro->id,
+            'subscription_type' => 'pro',
+            'city_id' => $city->id,
+        ]));
+
+        $regularPro = User::factory()->create(['is_admin' => false]);
+        Profile::withoutSyncingToSearch(fn () => Profile::create([
+            'user_id' => $regularPro->id,
+            'subscription_type' => 'pro',
+            'city_id' => $city->id,
+        ]));
+
+        $regularFree = User::factory()->create(['is_admin' => false]);
+        Profile::withoutSyncingToSearch(fn () => Profile::create([
+            'user_id' => $regularFree->id,
+            'subscription_type' => 'free',
+            'city_id' => $city->id,
+        ]));
+
+        $requester = User::factory()->create();
+        $freshOrder = Order::withoutSyncingToSearch(fn () => Order::create([
+            'user_id' => $requester->id,
+            'title' => 'Commande toute récente',
+            'status' => 'published',
+            'published_at' => now(),
+        ]));
+
+        // L'admin (même avec profil free ou pro) voit la commande immédiatement.
+        $this->actingAs($adminFree)
+            ->getJson('/api/demandes')
+            ->assertOk()
+            ->assertJsonPath('can_view_demandes', true)
+            ->assertJsonPath('data.0.id', $freshOrder->id);
+
+        $this->actingAs($adminPro)
+            ->getJson('/api/demandes')
+            ->assertOk()
+            ->assertJsonPath('can_view_demandes', true)
+            ->assertJsonPath('data.0.id', $freshOrder->id);
+
+        // Un compte Pro classique ne la voit pas encore (délai en cours).
+        $this->actingAs($regularPro)
+            ->getJson('/api/demandes')
+            ->assertOk()
+            ->assertJsonPath('can_view_demandes', true)
+            ->assertJsonCount(0, 'data');
+
+        // Un compte Free classique n'a pas accès aux demandes.
+        $this->actingAs($regularFree)
+            ->getJson('/api/demandes')
+            ->assertOk()
+            ->assertJsonPath('can_view_demandes', false)
+            ->assertJsonCount(0, 'data');
+    }
+
+    public function test_admin_receives_order_notifications_immediately_without_pro_delay(): void
+    {
+        Notification::fake();
+
+        $city = City::query()->firstOrCreate(['name' => 'Rabat']);
+
+        $adminFree = User::factory()->create(['is_admin' => true]);
+        Profile::withoutSyncingToSearch(fn () => Profile::create([
+            'user_id' => $adminFree->id,
+            'subscription_type' => 'free',
+            'city_id' => $city->id,
+        ]));
+
+        $regularPro = User::factory()->create(['is_admin' => false]);
+        Profile::withoutSyncingToSearch(fn () => Profile::create([
+            'user_id' => $regularPro->id,
+            'subscription_type' => 'pro',
+            'city_id' => $city->id,
+        ]));
+
+        $requester = User::factory()->create();
+        $order = Order::withoutSyncingToSearch(fn () => Order::create([
+            'user_id' => $requester->id,
+            'title' => 'Nouveau livre demandé',
+            'status' => 'published',
+            'published_at' => now(),
+        ]));
+
+        (new ProcessBookOrderNotifications($order))->handle();
+
+        Notification::assertSentTo(
+            $adminFree,
+            BookOrderedNotification::class,
+            fn (BookOrderedNotification $notification) => $notification->delay === null
+        );
+
+        Notification::assertSentTo(
+            $regularPro,
+            BookOrderedNotification::class,
+            fn (BookOrderedNotification $notification) => $notification->delay !== null
+        );
     }
 }

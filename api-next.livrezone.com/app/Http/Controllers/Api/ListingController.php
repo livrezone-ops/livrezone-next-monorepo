@@ -30,6 +30,7 @@ class ListingController extends Controller
             'subject',
             'book',
             'language',
+            'images',
         ])->find($id);
 
         if (! $listing) {

@@ -32,7 +32,7 @@ class PaymentController extends Controller
     {
         $validated = $request->validate([
             'subscription_type' => ['required', Rule::in(['pro', 'premium'])],
-            'period' => ['required', Rule::in(['monthly', 'yearly'])],
+            'period' => ['required', Rule::in(['monthly', 'semiannual', 'yearly'])],
             'discount_code' => 'nullable|string|max:30',
         ]);
 
@@ -40,7 +40,8 @@ class PaymentController extends Controller
             $validated['subscription_type'],
             $validated['period'],
             $validated['discount_code'] ?? null,
-            $subscriptions
+            $subscriptions,
+            $request->user()?->id,
         );
 
         return response()->json([
@@ -64,7 +65,7 @@ class PaymentController extends Controller
 
         $validated = $request->validate([
             'subscription_type' => ['required', Rule::in(['pro', 'premium'])],
-            'period' => ['required', Rule::in(['monthly', 'yearly'])],
+            'period' => ['required', Rule::in(['monthly', 'semiannual', 'yearly'])],
             'payment_method' => ['required', 'string', 'max:30'],
             'discount_code' => 'nullable|string|max:30',
         ]);
@@ -104,7 +105,8 @@ class PaymentController extends Controller
             $validated['subscription_type'],
             $validated['period'],
             $validated['discount_code'] ?? null,
-            $subscriptions
+            $subscriptions,
+            $request->user()?->id,
         );
 
         $payment = Payment::create([
@@ -148,12 +150,19 @@ class PaymentController extends Controller
      *
      * @return array{0: float, 1: float, 2: DiscountCode|null}
      */
-    private function resolveAmount(string $type, string $period, ?string $code, SubscriptionService $subscriptions): array
-    {
+    private function resolveAmount(
+        string $type,
+        string $period,
+        ?string $code,
+        SubscriptionService $subscriptions,
+        ?int $userId = null,
+    ): array {
         $isPro = $type === 'pro';
-        $baseAmount = $period === 'yearly'
-            ? ($isPro ? $subscriptions->getProPriceYearly() : $subscriptions->getPremiumPriceYearly())
-            : ($isPro ? $subscriptions->getProPrice() : $subscriptions->getPremiumPrice());
+        $baseAmount = match ($period) {
+            'yearly' => $isPro ? $subscriptions->getProPriceYearly() : $subscriptions->getPremiumPriceYearly(),
+            'semiannual' => $isPro ? $subscriptions->getProPriceSemiannual() : $subscriptions->getPremiumPriceSemiannual(),
+            default => $isPro ? $subscriptions->getProPrice() : $subscriptions->getPremiumPrice(),
+        };
 
         if (! $code) {
             return [(float) $baseAmount, (float) $baseAmount, null];
@@ -168,6 +177,30 @@ class PaymentController extends Controller
         ) {
             throw ValidationException::withMessages([
                 'discount_code' => 'Code de réduction invalide ou expiré.',
+            ]);
+        }
+
+        if ($coupon->user_id !== null && $coupon->user_id !== $userId) {
+            throw ValidationException::withMessages([
+                'discount_code' => 'Ce code de réduction est personnel et réservé au compte bénéficiaire.',
+            ]);
+        }
+
+        if ($coupon->subscription_type !== null && $coupon->subscription_type !== $type) {
+            $planLabel = $coupon->subscription_type === 'premium' ? 'Premium' : 'Pro';
+            throw ValidationException::withMessages([
+                'discount_code' => "Ce code de réduction est valable uniquement pour un abonnement {$planLabel}.",
+            ]);
+        }
+
+        if ($coupon->period !== null && $coupon->period !== $period) {
+            $label = match ($coupon->period) {
+                'yearly' => 'annuel',
+                'semiannual' => 'de 6 mois',
+                default => 'mensuel',
+            };
+            throw ValidationException::withMessages([
+                'discount_code' => "Ce code de réduction est valable uniquement pour un abonnement {$label}.",
             ]);
         }
 

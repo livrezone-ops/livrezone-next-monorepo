@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Book;
+use App\Support\Isbn;
 
 class BookDataFetcherService
 {
@@ -16,8 +17,13 @@ class BookDataFetcherService
      */
     public function findBookByIsbn(string $isbn): ?Book
     {
+        $normalized = Isbn::normalizeTo13($isbn) ?? Isbn::compact($isbn);
+        if ($normalized === '') {
+            return null;
+        }
+
         // Recherche dans la base de données locale
-        $book = Book::where('isbn_13', $isbn)->first();
+        $book = Book::where('isbn_13', $normalized)->first();
 
         if (! $book) {
             // TODO: Ajouter la logique pour chercher par API externe

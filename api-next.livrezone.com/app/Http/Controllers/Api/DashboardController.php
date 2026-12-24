@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\DashboardBulkStatusRequest;
 use App\Models\Listing;
+use App\Services\ListingImageService;
 use App\Services\ListingQueryService;
 use App\Services\ListingValidationService;
 use App\Services\TelegramNotificationService;
@@ -46,11 +47,15 @@ class DashboardController extends Controller
 
         $validated = $request->validate([
             'title' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
-            'discount_price' => 'nullable|numeric|min:0|lt:price',
+            'price' => 'required|integer|min:0',
+            'discount_price' => 'nullable|integer|min:0|lt:price',
         ]);
 
-        $listing->update($validated);
+        $listing->update([
+            'title' => $validated['title'],
+            'price' => (int) $validated['price'],
+            'discount_price' => isset($validated['discount_price']) ? (int) $validated['discount_price'] : null,
+        ]);
 
         return response()->json(['message' => 'Annonce mise à jour avec succès', 'listing' => $listing]);
     }
@@ -122,6 +127,8 @@ class DashboardController extends Controller
         $newListing->deleted_at = null;
         $newListing->save();
 
+        app(ListingImageService::class)->cloneForRepublish($listing, $newListing);
+
         try {
             $this->telegram->notifyAdminNewListing($newListing);
         } catch (\Exception $e) {
@@ -132,7 +139,7 @@ class DashboardController extends Controller
             'message' => ($status === 'published')
                 ? 'Article republié et mis en ligne avec succès'
                 : 'Article republié avec succès, en attente de validation',
-            'listing' => $newListing,
+            'listing' => $newListing->load('images'),
         ], 201);
     }
 

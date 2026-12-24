@@ -5,18 +5,15 @@ import Link from "next/link";
 import Image from "next/image";
 import { Trash2, ShoppingCart, BookOpen } from "lucide-react";
 import { useCommerce, buildListingUrl, isListingAvailable, type StoreListing } from "@/lib/commerce-store";
+import { effectivePrice, formatMadPrice, hasValidDiscount } from "@/lib/price";
 
 export default function FavoriteCard({ listing }: { listing: StoreListing }) {
   const { toggleWishlist, addToCart, isInCart } = useCommerce();
   const url = buildListingUrl(listing);
   const thumb = listing.coverThumb || listing.cover || null;
   const unavailable = !isListingAvailable(listing);
-
-  const formatPrice = (val?: number | null) =>
-    new Intl.NumberFormat("fr-FR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(val ?? 0);
+  const showDiscount = hasValidDiscount(listing.price, listing.discountPrice);
+  const displayPrice = effectivePrice(listing.price, listing.discountPrice);
 
   return (
     <article className="flex gap-3 bg-white border border-gray-100 rounded-xl p-3 hover:shadow-md transition-shadow">
@@ -47,13 +44,12 @@ export default function FavoriteCard({ listing }: { listing: StoreListing }) {
         </h3>
         <div className="mt-1 flex items-baseline gap-2">
           <span className="text-[13px] font-black text-gray-950">
-            {formatPrice(listing.discountPrice ?? listing.price)}{" "}
+            {formatMadPrice(displayPrice)}{" "}
             <span className="text-[9px] font-medium text-gray-500">MAD</span>
           </span>
-          {listing.discountPrice != null &&
-            listing.discountPrice < (listing.price ?? 0) && (
+          {showDiscount && (
               <span className="text-[10px] font-semibold text-gray-400 line-through">
-                {formatPrice(listing.price)}
+                {formatMadPrice(listing.price)}
               </span>
             )}
         </div>

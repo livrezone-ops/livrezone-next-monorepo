@@ -40,10 +40,16 @@ class SocialAuthController extends Controller
      */
     public function callback(string $provider)
     {
+        $mobileState = $this->parseMobileState(request()->query('state'));
+        $isMobile = $mobileState !== null;
+        $mobileScheme = ($mobileState['scheme'] ?? 'livrezone') === 'livrezoneadmin' ? 'livrezoneadmin' : 'livrezone';
+
         try {
             $socialUser = Socialite::driver($provider)->stateless()->user();
         } catch (Throwable $e) {
-            return redirect(config('app.frontend_url').'/login?error=auth_failed');
+            return $isMobile
+                ? redirect()->away("{$mobileScheme}://auth?error=auth_failed")
+                : redirect(config('app.frontend_url').'/login?error=auth_failed');
         }
 
         $user = User::where('provider', $provider)
@@ -52,20 +58,40 @@ class SocialAuthController extends Controller
 
         if ($user) {
             if (! $user->is_active) {
-                return redirect(config('app.frontend_url').'/login?error=account_disabled');
+                return $isMobile
+                    ? redirect()->away("{$mobileScheme}://auth?error=account_disabled")
+                    : redirect(config('app.frontend_url').'/login?error=account_disabled');
+            }
+
+            if ($mobileScheme === 'livrezoneadmin' && ! $user->is_admin) {
+                return redirect()->away('livrezoneadmin://auth?error=not_admin');
             }
 
             $this->ensureProfileExists($user, $socialUser);
             $user->update(['last_login_at' => now()]);
-            Auth::login($user);
 
-            return redirect()->intended(config('app.frontend_url').($user->profile_completed ? '/dashboard' : '/profile/complete'));
+            if ($isMobile) {
+                $tokenName = $mobileScheme === 'livrezoneadmin' ? 'livrezone-admin-apk-google' : 'livrezone-apk-google';
+                $token = $user->createToken($tokenName)->plainTextToken;
+
+                return redirect()->away("{$mobileScheme}://auth?token=".urlencode($token));
+            }
+
+            Auth::login($user, true);
+
+            return redirect()->intended(config('app.frontend_url').$this->postLoginPath($user));
         }
 
         // Vérification email existant (même logique que l'ancien projet)
         $email = $socialUser->getEmail();
         if ($email && User::where('email', $email)->exists()) {
-            return redirect(config('app.frontend_url').'/login?error=email_exists');
+            return $isMobile
+                ? redirect()->away("{$mobileScheme}://auth?error=email_exists")
+                : redirect(config('app.frontend_url').'/login?error=email_exists');
+        }
+
+        if ($isMobile) {
+            return redirect()->away("{$mobileScheme}://auth?error=account_not_found");
         }
 
         // NOUVEAU UTILISATEUR : aucun enregistrement immédiat. Les données du
@@ -163,13 +189,57 @@ class SocialAuthController extends Controller
 
         $user->update(['last_login_at' => now()]);
 
-        Auth::guard('web')->login($user);
+        Auth::guard('web')->login($user, true);
 
         return response()->json([
             'message' => 'Compte créé avec succès.',
             'user' => $user->fresh()->load('profile'),
-            'redirect' => $user->profile_completed ? '/dashboard' : '/profile/complete',
+            'redirect' => $this->postLoginPath($user),
         ]);
+    }
+
+    /**
+     * Destination post-authentification selon le rôle et l'état du profil.
+     */
+    protected function postLoginPath(User $user): string
+    {
+        if ($user->is_admin) {
+            return '/admin';
+        }
+
+        return $user->profile_completed ? '/dashboard' : '/profile/complete';
+    }
+
+    /**
+     * Vérifie si le paramètre OAuth `state` provient du flux mobile APK.
+     */
+    protected function parseMobileState(?string $state): ?array
+    {
+        if (! $state) {
+            return null;
+        }
+
+        try {
+            $payload = Crypt::decrypt($state);
+        } catch (Throwable $e) {
+            return null;
+        }
+
+        if (is_array($payload)
+            && ($payload['mobile'] ?? false) === true
+            && isset($payload['expires_at'])
+            && is_numeric($payload['expires_at'])
+            && (int) $payload['expires_at'] >= now()->timestamp
+        ) {
+            return $payload;
+        }
+
+        return null;
+    }
+
+    protected function isMobileState(?string $state): bool
+    {
+        return $this->parseMobileState($state) !== null;
     }
 
     /**

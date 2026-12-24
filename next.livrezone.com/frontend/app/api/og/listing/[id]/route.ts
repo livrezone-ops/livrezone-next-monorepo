@@ -5,7 +5,7 @@
 // le contenu change seulement quand l'ETag (version) change.
 // Dernier recours absolu : le PNG de marque statique /og-image.png — un
 // scraper (Facebook) ne doit JAMAIS recevoir de 5xx.
-// Sortie : JPEG 1200×630 pré-réduit + sharpen (cf. lib/og-cache.ts, v9).
+// Sortie : PNG optimisé 1200×630 pré-réduit + sharpen (cf. lib/og-cache.ts, v11).
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
@@ -15,11 +15,6 @@ export const dynamic = "force-dynamic";
 
 const LONG_CACHE =
   "public, max-age=86400, stale-while-revalidate=604800, immutable";
-
-const JPEG_HEADERS = {
-  "Content-Type": "image/jpeg",
-  "Cache-Control": LONG_CACHE,
-};
 
 async function staticBrandImage(): Promise<NextResponse | null> {
   try {
@@ -41,16 +36,19 @@ export async function GET(
     return new NextResponse("Not found", { status: 404 });
   }
 
+  const mode =
+    new URL(request.url).searchParams.get("mode") === "cover" ? "cover" : "mockup";
+
   let etag = "";
   try {
-    const result = await renderListingOG(id);
+    const result = await renderListingOG(id, mode);
     if (!result) {
       const brand = await staticBrandImage();
       if (brand) return brand;
       return new NextResponse("Not found", { status: 404 });
     }
 
-    etag = `"og-${id}-${result.version}"`;
+    etag = `"og-${mode}-${id}-${result.version}"`;
     if (request.headers.get("if-none-match") === etag) {
       return new NextResponse(null, {
         status: 304,
@@ -60,7 +58,8 @@ export async function GET(
 
     return new NextResponse(new Uint8Array(result.buffer), {
       headers: {
-        ...JPEG_HEADERS,
+        "Content-Type": result.contentType,
+        "Cache-Control": LONG_CACHE,
         "Content-Length": String(result.buffer.byteLength),
         ETag: etag,
       },

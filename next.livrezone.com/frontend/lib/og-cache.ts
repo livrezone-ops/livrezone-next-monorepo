@@ -20,7 +20,7 @@ import sharp from "sharp";
 import { readFile, readdir, rename, writeFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { getPublicListing, resolveListingCover, type ListingDetail } from "./listings-api";
-import { fetchCoverAsDataUri } from "./og-cover";
+import { fetchCoverAsDataUri, fetchCoverBuffer } from "./og-cover";
 import { renderCardPNG } from "./og-render";
 import { buildCardHtml } from "./og-html";
 
@@ -43,7 +43,14 @@ import { buildCardHtml } from "./og-html";
 // v10 (19/09 soir) : badge NEUF/OCCASION déplacé de la colonne texte vers un
 // ruban incliné 45° posé sur le coin supérieur gauche de la couverture
 // (demande propriétaire) — frère de .mockup-card, hors perspective 3D.
-export const TEMPLATE_VERSION = "v10";
+// v11 (10/12) : design sombre contrasté (#1a0a40 -> #2e1065), couverture
+// complète non coupée (inclinaison <= 4 deg), pilule d'état 2D (NEUF/OCCASION),
+// auteur + ville sous le titre, CTA orange "Voir sur LivreZone.com", et sortie
+// PNG optimisé 1200×630 pour éviter la double compression JPEG côté Facebook/WhatsApp.
+// v12 (10/12) : devise "Dh" et prix d'origine barré agrandi pour une meilleure
+// lisibilité sur mobile/Facebook.
+// v13 (18/12) : invalidation cache OG après ajout des polices locales NotoSansArabic.
+export const TEMPLATE_VERSION = "v13";
 
 export const OG_CACHE_DIR =
   process.env.OG_CACHE_DIR || path.join("/tmp", "og-cache");
@@ -53,14 +60,18 @@ const TRANSIENT_MEMORY_TTL_MS = 10 * 60 * 1000;
 
 export interface OgRenderResult {
   buffer: Buffer;
+  contentType: "image/png" | "image/jpeg";
   version: string;
   /** true = rendue sans couverture (indisponible), à ne pas graver disque. */
   transient: boolean;
   cache: "memory" | "disk" | "render";
 }
 
+export type OgRenderMode = "mockup" | "cover";
+
 interface MemoryEntry {
   buffer: Buffer;
+  contentType: "image/png" | "image/jpeg";
   version: string;
   transient: boolean;
   expiresAt: number; // 0 = jamais
@@ -72,6 +83,7 @@ let diskDisabled = false;
 function remember(
   key: string,
   buffer: Buffer,
+  contentType: "image/png" | "image/jpeg",
   version: string,
   transient: boolean,
 ): void {
@@ -81,6 +93,7 @@ function remember(
   }
   memory.set(key, {
     buffer,
+    contentType,
     version,
     transient,
     expiresAt: transient ? Date.now() + TRANSIENT_MEMORY_TTL_MS : 0,
@@ -95,13 +108,21 @@ function rememberFresh(key: string, entry: MemoryEntry): void {
 /** Version = empreinte de tout ce qui influence le visuel de la carte. */
 function versionOf(listing: ListingDetail): string {
   const cover = resolveListingCover(listing) ?? "";
+  const authors = Array.isArray(listing.book?.authors)
+    ? listing.book.authors.join(", ")
+    : "";
+  const city = listing.user?.profile?.city?.name ?? "";
   return createHash("sha256")
     .update(
       [
         TEMPLATE_VERSION,
         listing.updated_at ?? "",
+        listing.title,
+        listing.book_condition,
         String(listing.price),
         listing.discount_price ?? "",
+        authors,
+        city,
         cover,
         listing.book?.updated_at ?? "",
       ].join("|"),
@@ -116,13 +137,13 @@ function diskPath(key: string, ext: string): string {
   return path.join(/*turbopackIgnore: true*/ OG_CACHE_DIR, `${key}.${ext}`);
 }
 
-async function writeDisk(key: string, buffer: Buffer): Promise<boolean> {
+async function writeDisk(key: string, ext: "png" | "jpg", buffer: Buffer): Promise<boolean> {
   if (diskDisabled) return false;
   try {
     await mkdir(/*turbopackIgnore: true*/ OG_CACHE_DIR, { recursive: true });
     const tmp = diskPath(key, `tmp-${process.pid}-${Date.now()}`);
     await writeFile(/*turbopackIgnore: true*/ tmp, buffer);
-    await rename(/*turbopackIgnore: true*/ tmp, /*turbopackIgnore: true*/ diskPath(key, "jpg"));
+    await rename(/*turbopackIgnore: true*/ tmp, /*turbopackIgnore: true*/ diskPath(key, ext));
     return true;
   } catch {
     // FS non monté/lecture seule : on continue en mémoire, pas d'erreur fatale.
@@ -135,7 +156,7 @@ async function lastStalePng(listingId: number): Promise<Buffer | null> {
   try {
     const prefix = `og-listing-${listingId}-`;
     const candidates = (await readdir(/*turbopackIgnore: true*/ OG_CACHE_DIR))
-      .filter((f) => f.startsWith(prefix) && f.endsWith(".jpg"));
+      .filter((f) => f.startsWith(prefix) && f.endsWith(".png"));
     // La plus récemment modifiée, pas la première du tri lexicographique
     // (les hash de version ne se classent pas chronologiquement).
     let newest: { name: string; mtime: number } | null = null;
@@ -165,18 +186,84 @@ function buildTemplateData(listing: ListingDetail, coverDataUri: string | null) 
     listing.discount_price != null &&
     Number.isFinite(discounted) &&
     discounted < original;
+  const rawAuthors = listing.book?.authors;
+  const author = Array.isArray(rawAuthors)
+    ? rawAuthors.filter(Boolean).join(", ")
+    : typeof rawAuthors === "string"
+      ? rawAuthors
+      : null;
   return {
     title: listing.title,
     price: hasDiscount ? discounted : original,
     originalPrice: hasDiscount ? original : null,
     condition: listing.book_condition,
     isbn: listing.book?.isbn_13 || listing.isbn_13 || null,
+    author,
+    city: listing.user?.profile?.city?.name ?? null,
     coverDataUri,
+  };
+}
+
+async function renderCoverOnlyJpeg(
+  listing: ListingDetail,
+  version: string,
+): Promise<OgRenderResult | null> {
+  const coverUrl = resolveListingCover(listing);
+  if (!coverUrl) return null;
+
+  const key = `og-cover-${listing.id}-${version}`;
+  const mem = memory.get(key);
+  if (mem && (mem.expiresAt === 0 || mem.expiresAt > Date.now())) {
+    rememberFresh(key, mem);
+    return {
+      buffer: mem.buffer,
+      contentType: mem.contentType,
+      version: mem.version,
+      transient: mem.transient,
+      cache: "memory",
+    };
+  }
+
+  try {
+    const cachedJpg = await readFile(diskPath(key, "jpg"));
+    remember(key, cachedJpg, "image/jpeg", version, false);
+    return {
+      buffer: cachedJpg,
+      contentType: "image/jpeg",
+      version,
+      transient: false,
+      cache: "disk",
+    };
+  } catch {
+    // miss disque
+  }
+
+  const raw = await fetchCoverBuffer(coverUrl);
+  if (!raw) return null;
+
+  // WhatsApp gère parfois mal le WebP ou les fichiers >300 Ko : conversion en
+  // JPEG universel (max 800 px, fond blanc si PNG transparent) sans recadrage.
+  const buffer = await sharp(raw.buffer)
+    .rotate()
+    .resize({ width: 800, height: 800, fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" })
+    .jpeg({ quality: 88, chromaSubsampling: "4:4:4" })
+    .toBuffer();
+
+  await writeDisk(key, "jpg", buffer);
+  remember(key, buffer, "image/jpeg", version, false);
+  return {
+    buffer,
+    contentType: "image/jpeg",
+    version,
+    transient: false,
+    cache: "render",
   };
 }
 
 export async function renderListingOG(
   id: string,
+  mode: OgRenderMode = "mockup",
 ): Promise<OgRenderResult | null> {
   const listing = await getPublicListing(id);
   if (!listing) {
@@ -185,6 +272,13 @@ export async function renderListingOG(
   }
 
   const version = versionOf(listing);
+
+  if (mode === "cover") {
+    const coverResult = await renderCoverOnlyJpeg(listing, version);
+    if (coverResult) return coverResult;
+    // Si aucune couverture disponible, bascule sur la carte mockup par défaut.
+  }
+
   const key = `og-listing-${listing.id}-${version}`;
 
   // 1. Mémoire (les entrées transientes expirées sont ignorées).
@@ -193,6 +287,7 @@ export async function renderListingOG(
     rememberFresh(key, mem);
     return {
       buffer: mem.buffer,
+      contentType: mem.contentType,
       version: mem.version,
       transient: mem.transient,
       cache: "memory",
@@ -202,15 +297,15 @@ export async function renderListingOG(
   // 2. Disque (seules les rendues avec couverture / sans couverture du tout
   // sont gravées — jamais les transientes).
   try {
-    const jpg = await readFile(diskPath(key, "jpg"));
-    remember(key, jpg, version, false);
-    return { buffer: jpg, version, transient: false, cache: "disk" };
+    const cachedPng = await readFile(diskPath(key, "png"));
+    remember(key, cachedPng, "image/png", version, false);
+    return { buffer: cachedPng, contentType: "image/png", version, transient: false, cache: "disk" };
   } catch {
     // miss disque
   }
 
   // 3. Rendu unique via Chromium (lib/og-render.ts) — HTML embarquant tout
-  // en data URI, screenshot 1200×630 @2× → PNG 2400×1260 → JPEG 1200×630.
+  // en data URI, screenshot 1200×630 @2× → PNG optimisé 1200×630.
   const coverUrl = resolveListingCover(listing);
   const coverDataUri = coverUrl ? await fetchCoverAsDataUri(coverUrl) : null;
   const transient = Boolean(coverUrl) && !coverDataUri;
@@ -218,26 +313,22 @@ export async function renderListingOG(
   try {
     const started = Date.now();
     const png = await renderCardPNG(await buildCardHtml(buildTemplateData(listing, coverDataUri)));
-    // Sortie 1200×630 (taille recommandée par Facebook, ~2,4× l'affichage
-    // réel à ~500 px) : la pré-réduction Lanczos3 maison est bien plus propre
-    // que le scaler de Facebook parti de 2400 px, et le sharpen léger
-    // pré-compense la recompression JPEG de leur pipeline. Chroma 4:4:4 pour
-    // des bords de texte sans compromis. Le vrai sharp est utilisé ici :
-    // PNG→JPEG = chargement VipsForeignLoadPng autorisé par le blocklist de
-    // Next (seul le chargement SVG y est bloqué).
+    // Sortie PNG optimisé 1200×630 (Lanczos3 + léger sharpen + palette PNG)
+    // pour éviter la double compression JPEG côté Facebook/WhatsApp tout en
+    // restant sous ~200 Ko (seuil fiable des crawlers WhatsApp).
     const buffer = await sharp(png)
       .resize(1200, 630, { kernel: "lanczos3" })
-      .sharpen({ sigma: 0.7 })
-      .jpeg({ quality: 90, chromaSubsampling: "4:4:4" })
+      .sharpen({ sigma: 0.6 })
+      .png({ compressionLevel: 9, palette: true, quality: 92, effort: 8 })
       .toBuffer();
     console.error(`[og] rendu ${id} en ${Date.now() - started}ms`);
     if (transient) {
-      remember(key, buffer, version, true);
+      remember(key, buffer, "image/png", version, true);
     } else {
-      await writeDisk(key, buffer);
-      remember(key, buffer, version, false);
+      await writeDisk(key, "png", buffer);
+      remember(key, buffer, "image/png", version, false);
     }
-    return { buffer, version, transient, cache: "render" };
+    return { buffer, contentType: "image/png", version, transient, cache: "render" };
   } catch (err) {
     // Rendu impossible : dernière PNG connue de cette annonce, sinon echec.
     console.error(
@@ -249,7 +340,7 @@ export async function renderListingOG(
     );
     const stale = await lastStalePng(listing.id);
     if (stale) {
-      return { buffer: stale, version, transient: false, cache: "disk" };
+      return { buffer: stale, contentType: "image/png", version, transient: false, cache: "disk" };
     }
     throw err;
   }

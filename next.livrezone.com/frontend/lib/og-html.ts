@@ -1,13 +1,15 @@
-// Template HTML/CSS de la carte OG — Version v10 (fidèle à la maquette produit LivreZone).
-// Design épuré, fond pastel clair dégradé, titre géant dans le violet du site (#4c1d95 / #6D28D9),
-// couverture en perspective 3D (sans smartphone), prix géant (#F97316 + MAD),
-// badge état en ruban incliné 45° sur le coin de la couverture (NEUF / OCCASION,
-// couleurs du BookCard), sans ISBN, et logo officiel exact.
+// Template HTML/CSS de la carte OG — Version v12 (modernisée, haute lisibilité Facebook).
+// - Fond contrasté dégradé sombre (#1a0a40 -> #2e1065) avec halos d'ambiance.
+// - Pilule logo officielle LivreZone + pilule d'état 2D (NEUF #F97316 / OCCASION #0d9488) sur couverture.
+// - Titre blanc net + auteur & ville (icônes SVG inline, zéro emoji).
+// - Prix orange géant en Dh (+ ancien prix barré agrandi & PROMO), sans faux bouton ni URL dans l'image.
+// - Couverture complète à droite NON coupée, ombre douce naturelle et inclinaison légère (<= 4 deg).
 //
 // Rendu par Chromium headless (lib/og-render.ts) : viewport 1200×630 @2x -> 2400×1260,
-// puis pré-réduction 1200×630 côté cache (v9). Tout texte < 24 px est banni :
-// réduit à ~500 px par Facebook, il tombe sous 10 px et devient illisible.
+// puis pré-réduction Lanczos3 1200×630 en PNG optimisé côté cache (v11).
 // Zéro requête réseau du navigateur : polices Noto Sans et couverture embarquées en data URI.
+
+import { loadNotoFontsCss } from "@/lib/noto-fonts";
 
 export interface OgCardData {
   title: string;
@@ -17,116 +19,134 @@ export interface OgCardData {
   originalPrice?: number | null;
   condition?: string | null;
   isbn?: string | null;
+  author?: string | null;
+  city?: string | null;
   /** Couverture en data URI (image brute, Chrome décode webp/jpg/png). */
   coverDataUri?: string | null;
 }
 
-const MAX_TITLE_LENGTH = 75;
+const MAX_TITLE_LENGTH = 72;
+
+function escapeHtml(value: string): string {
+  return value
+    .normalize("NFC")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function fitTitle(title: string): string {
-  const t = title.trim().replace(/\s+/g, " ");
+  const t = title.normalize("NFC").trim().replace(/\s+/g, " ");
   if (t.length <= MAX_TITLE_LENGTH) return t;
   return `${t.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…`;
 }
 
 function titleFontSize(len: number): number {
-  if (len <= 16) return 92;
-  if (len <= 32) return 76;
-  if (len <= 50) return 64;
-  return 54;
+  if (len <= 18) return 64;
+  if (len <= 34) return 54;
+  if (len <= 52) return 46;
+  return 40;
 }
 
 function formatPrice(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2);
 }
 
-// Fontes Noto Sans du front en base64 pour @font-face (mises en cache).
-let fontsCss: string | null = null;
-
 async function loadFontsCss(): Promise<string> {
-  if (fontsCss) return fontsCss;
-  const weights: Array<[string, number]> = [
-    ["NotoSans-Regular.ttf", 400],
-    ["NotoSans-SemiBold.ttf", 600],
-    ["NotoSans-Bold.ttf", 700],
-    ["NotoSans-ExtraBold.ttf", 800],
-  ];
-  const rules = await Promise.all(
-    weights.map(async ([file, weight]) => {
-      const { readFile } = await import("node:fs/promises");
-      const path = await import("node:path");
-      // turbopackIgnore : chemin env/public runtime
-      const p = path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "fonts", file);
-      const b64 = (await readFile(/*turbopackIgnore: true*/ p)).toString("base64");
-      return `@font-face { font-family: 'NotoSans'; src: url(data:font/ttf;base64,${b64}) format('truetype'); font-weight: ${weight}; font-style: normal; font-display: block; }`;
-    }),
-  );
-  fontsCss = rules.join("\n");
-  return fontsCss;
+  return loadNotoFontsCss();
 }
 
-function conditionBadgeClass(condition?: string | null): string {
-  if (condition === "neuf") return "cover-badge neuf";
-  if (condition === "occas") return "cover-badge occas";
+function conditionBadgeHtml(condition?: string | null): string {
+  if (condition === "neuf") {
+    return `<span class="cond-pill neuf">NEUF</span>`;
+  }
+  if (condition === "occas") {
+    return `<span class="cond-pill occas">OCCASION</span>`;
+  }
   return "";
+}
+
+function metaRowHtml(author?: string | null, city?: string | null): string {
+  const cleanAuthor = author?.normalize("NFC").trim();
+  const cleanCity = city?.normalize("NFC").trim();
+  if (!cleanAuthor && !cleanCity) return "";
+
+  const authorChip = cleanAuthor
+    ? `<div class="meta-chip">
+        <svg class="meta-icon" viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
+          <circle cx="12" cy="7" r="4"/>
+        </svg>
+        <span class="meta-text" dir="auto">${escapeHtml(cleanAuthor.length > 32 ? `${cleanAuthor.slice(0, 31).trimEnd()}…` : cleanAuthor)}</span>
+      </div>`
+    : "";
+
+  const cityChip = cleanCity
+    ? `<div class="meta-chip">
+        <svg class="meta-icon" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+          <circle cx="12" cy="10" r="3"/>
+        </svg>
+        <span class="meta-text" dir="auto">${escapeHtml(cleanCity)}</span>
+      </div>`
+    : "";
+
+  return `<div class="meta-row">${authorChip}${cityChip}</div>`;
 }
 
 function priceBlock(data: OgCardData): string {
   if (!(data.price > 0)) return "";
-  const hasPromo = data.originalPrice && data.originalPrice > data.price;
+  const hasPromo = Boolean(data.originalPrice && data.originalPrice > data.price);
   const promoHtml = hasPromo
-    ? `<span class="old-price">${formatPrice(data.originalPrice!)} MAD</span><span class="promo-badge">PROMO</span>`
+    ? `<span class="old-price">${formatPrice(data.originalPrice!)} Dh</span><span class="promo-badge">PROMO</span>`
     : "";
 
   return `
-    <div class="price-container">
-      <div class="price-main">
-        <span class="price-val">${formatPrice(data.price)}</span>
-        <span class="price-cur">MAD</span>
-        ${promoHtml}
-      </div>
+    <div class="price-main">
+      <span class="price-val">${formatPrice(data.price)}</span>
+      <span class="price-cur">Dh</span>
+      ${promoHtml}
     </div>
   `;
 }
 
 function coverBlock(data: OgCardData): string {
-  // Badge état en ruban incliné 45° posé sur le coin supérieur gauche de la
-  // couverture (demande propriétaire). Il est FRÈRE de .mockup-card, pas
-  // enfant : le badge ne doit pas hériter de la perspective 3D de la
-  // couverture (texte déformé = flou garanti).
-  const badge = conditionBadgeClass(data.condition);
-  const badgeHtml = badge
-    ? `<div class="${badge}">${data.condition === "neuf" ? "NEUF" : "OCCASION"}</div>`
-    : "";
+  const condHtml = conditionBadgeHtml(data.condition);
   if (data.coverDataUri) {
     return `
-      <div class="mockup-wrap">
-        <div class="mockup-card">
-          <img src="${data.coverDataUri}" alt="">
+      <div class="cover-stage">
+        <div class="cover-halo"></div>
+        <div class="cover-frame">
+          <img src="${escapeHtml(data.coverDataUri)}" alt="">
         </div>
-        ${badgeHtml}
+        ${condHtml}
       </div>
     `;
   }
   return `
-    <div class="mockup-wrap">
-      <div class="mockup-card placeholder">
+    <div class="cover-stage">
+      <div class="cover-halo"></div>
+      <div class="cover-frame placeholder">
         <svg class="ph-book" viewBox="0 0 24 24" fill="none" stroke="#6D28D9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
           <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
         </svg>
         <div class="ph-text">Couverture<br>non disponible</div>
       </div>
-      ${badgeHtml}
+      ${condHtml}
     </div>
   `;
 }
 
 export async function buildCardHtml(data: OgCardData): Promise<string> {
   const fonts = await loadFontsCss();
-  const title = fitTitle(data.title);
+  const title = escapeHtml(fitTitle(data.title));
+  const titleLen = fitTitle(data.title).length;
   const priceHtml = priceBlock(data);
   const coverHtml = coverBlock(data);
+  const metaHtml = metaRowHtml(data.author, data.city);
 
   return `<!doctype html>
 <html>
@@ -139,128 +159,134 @@ html, body {
   width: 1200px;
   height: 630px;
   overflow: hidden;
-  background: #f8fafc;
+  background: #1a0a40;
 }
 body {
-  font-family: 'NotoSans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'NotoSans', 'NotoSansArabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-/* Carte principale avec fond pastel clair dégradé fidèle au modèle */
 .card {
   position: relative;
   width: 1200px;
   height: 630px;
   overflow: hidden;
-  background: linear-gradient(135deg, #ede9fe 0%, #f5f3ff 38%, #ffffff 82%);
+  background: linear-gradient(135deg, #1a0a40 0%, #2e1065 62%, #3b0764 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 46px 56px;
+  gap: 44px;
 }
 
-/* Glows subtils en arrière-plan pour la profondeur */
 .ambient-glow-1 {
   position: absolute;
-  top: -180px;
-  left: -120px;
-  width: 650px;
-  height: 650px;
+  top: -190px;
+  left: -140px;
+  width: 660px;
+  height: 660px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(109, 40, 217, 0.14) 0%, rgba(237, 233, 254, 0) 70%);
+  background: radial-gradient(circle, rgba(109, 40, 217, 0.34) 0%, rgba(26, 10, 64, 0) 70%);
 }
 .ambient-glow-2 {
   position: absolute;
-  bottom: -200px;
-  right: 160px;
-  width: 700px;
-  height: 700px;
+  bottom: -220px;
+  right: 40px;
+  width: 640px;
+  height: 640px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(124, 58, 237, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(249, 115, 22, 0.18) 0%, rgba(46, 16, 101, 0) 70%);
 }
 
-/* Colonne Contenu (Gauche) */
+/* Colonne Gauche */
 .content-col {
-  position: absolute;
-  left: 76px;
-  top: 50px;
-  bottom: 50px;
-  width: 630px;
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  z-index: 10;
 }
 
 .top-section {
   display: flex;
   flex-direction: column;
+  gap: 22px;
 }
 
-/* Logo Exact du Site LivreZone */
-.brand-header {
+.header-row {
   display: flex;
   align-items: center;
   gap: 18px;
-  margin-bottom: 26px;
+  flex-wrap: wrap;
+}
+
+.brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  background: #ffffff;
+  padding: 10px 22px 10px 12px;
+  border-radius: 18px;
+  box-shadow: 0 10px 28px rgba(10, 4, 28, 0.35);
 }
 .logo-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
+  width: 42px;
+  height: 42px;
   background: #6D28D9;
-  border-radius: 12px;
-  box-shadow: 0 4px 14px rgba(109, 40, 217, 0.28);
+  border-radius: 11px;
 }
 .logo-icon {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
 }
 .brand-title {
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 800;
-  letter-spacing: -0.8px;
+  letter-spacing: -0.7px;
   line-height: 1;
 }
-.brand-livre {
-  color: #0F172A;
-}
-.brand-zone {
-  color: #6D28D9;
-}
+.brand-livre { color: #0F172A; }
+.brand-zone { color: #6D28D9; }
 
-/* Badge d'état en ruban incliné 45° posé sur le coin supérieur gauche de la
-   couverture (conforme aux couleurs du BookCard.tsx du site). Frère de
-   .mockup-card dans .mockup-wrap : PAS de perspective 3D sur le texte.
-   top/left = position du CENTRE du ruban (translate -50 % avant rotation). */
-.cover-badge {
+.cond-pill {
   position: absolute;
-  top: 50px;
-  left: -14px;
-  transform: translate(-50%, -50%) rotate(-45deg);
-  padding: 8px 30px;
-  font-size: 24px;
+  top: 22px;
+  right: 18px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 22px;
+  border-radius: 999px;
+  font-size: 22px;
   font-weight: 800;
-  letter-spacing: 1.5px;
-  text-transform: uppercase;
+  letter-spacing: 1.2px;
   color: #ffffff;
-  border-radius: 6px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.25);
-  white-space: nowrap;
+  text-transform: uppercase;
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 10px 26px rgba(10, 4, 28, 0.45);
 }
-.cover-badge.neuf {
-  background: #F97316;
-}
-.cover-badge.occas {
-  background: #0d9488;
+.cond-pill.neuf { background: #F97316; }
+.cond-pill.occas { background: #0d9488; }
+
+.title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-/* Titre Géant dans le Violet Officiel du Site */
 .book-title {
-  color: #4c1d95;
+  color: #ffffff;
   font-weight: 800;
-  line-height: 1.08;
-  letter-spacing: -1.8px;
+  line-height: 1.1;
+  letter-spacing: -1.2px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
@@ -269,95 +295,118 @@ body {
   word-break: break-word;
 }
 
-/* Section Inférieure : Prix Très Grand
-   (pas de domaine en image : Facebook affiche déjà « LIVREZONE.COM » en
-   natif au-dessus du titre du lien, et un texte de 22 px y serait de la
-   bouillie après leur réduction à ~500 px) */
+.meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 22px;
+}
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+}
+.meta-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.meta-text {
+  font-size: 25px;
+  font-weight: 600;
+  color: #e9d5ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .bottom-section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 12px;
 }
 
-.price-container {
-  display: flex;
-  align-items: baseline;
-}
 .price-main {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 14px;
 }
 .price-val {
-  font-size: 96px;
+  font-size: 92px;
   font-weight: 800;
-  color: #F97316;
+  color: #fb923c;
   line-height: 0.95;
-  letter-spacing: -3px;
+  letter-spacing: -2.4px;
 }
 .price-cur {
-  font-size: 34px;
+  font-size: 36px;
   font-weight: 800;
-  color: #475569;
-  letter-spacing: -0.5px;
+  color: #e2e8f0;
 }
 .old-price {
-  font-size: 34px;
-  font-weight: 700;
-  color: #94a3b8;
-  /* Barré épais : le trait fin (~2 px à 1200) tombe à <1 px après la
-     réduction Facebook et devient une traînée illisible. */
+  font-size: 40px;
+  font-weight: 800;
+  color: #cbd5e1;
   text-decoration: line-through;
-  text-decoration-thickness: 5px;
-  margin-left: 10px;
+  text-decoration-thickness: 4px;
+  margin-left: 8px;
 }
 .promo-badge {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 800;
-  letter-spacing: 1px;
+  letter-spacing: 0.8px;
   color: #ffffff;
   background: #F97316;
   padding: 7px 16px;
-  border-radius: 6px;
-  margin-left: 8px;
-  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.3);
+  border-radius: 8px;
 }
 
-/* Maquette Couverture 3D (Droite - Fidèle à la maquette Magazine sans téléphone).
-   La perspective 3D est sur .mockup-card (pas sur le wrap) pour que le ruban
-   .cover-badge, frère de la carte, reste en 2D pur. */
-.mockup-wrap {
+/* Colonne Droite : Couverture complète NON coupée, inclinaison max 4 deg */
+.cover-stage {
+  position: relative;
+  z-index: 10;
+  width: 380px;
+  height: 520px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cover-halo {
   position: absolute;
-  right: -50px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 440px;
-  z-index: 5;
+  inset: 14px;
+  border-radius: 24px;
+  background: radial-gradient(circle, rgba(167, 139, 250, 0.28) 0%, rgba(46, 16, 101, 0) 72%);
+  filter: blur(18px);
 }
-.mockup-card {
-  width: 100%;
-  border-radius: 6px;
-  background: #ffffff;
-  box-shadow:
-    28px 36px 75px rgba(76, 29, 149, 0.22),
-    10px 18px 36px rgba(15, 23, 42, 0.14),
-    0 0 0 1px rgba(255, 255, 255, 0.8);
+.cover-frame {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
   overflow: hidden;
-  transform: perspective(1500px) rotateY(-18deg) rotateZ(3.5deg);
+  background: #ffffff;
+  transform: perspective(1600px) rotateY(-4deg) rotateZ(2deg);
+  box-shadow:
+    0 26px 60px rgba(10, 4, 28, 0.55),
+    0 8px 20px rgba(10, 4, 28, 0.32),
+    0 0 0 2px rgba(255, 255, 255, 0.24);
 }
-.mockup-card img {
+.cover-frame img {
   display: block;
-  width: 100%;
+  width: auto;
   height: auto;
-  max-height: 560px;
+  max-width: 360px;
+  max-height: 500px;
   object-fit: contain;
 }
 
-/* Placeholder si couverture non disponible */
-.mockup-card.placeholder {
-  width: 410px;
-  height: 530px;
+.cover-frame.placeholder {
+  width: 340px;
+  height: 480px;
   background: linear-gradient(150deg, #ede9fe 0%, #ddd6fe 100%);
   border: 2px dashed rgba(109, 40, 217, 0.35);
   display: flex;
@@ -365,15 +414,15 @@ body {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 40px;
+  padding: 36px;
 }
 .ph-book {
-  width: 100px;
-  height: 100px;
-  margin-bottom: 24px;
+  width: 88px;
+  height: 88px;
+  margin-bottom: 20px;
 }
 .ph-text {
-  font-size: 26px;
+  font-size: 25px;
   font-weight: 700;
   color: #5b21b6;
   line-height: 1.35;
@@ -384,28 +433,37 @@ body {
   <div class="card">
     <div class="ambient-glow-1"></div>
     <div class="ambient-glow-2"></div>
-    ${coverHtml}
+
     <div class="content-col">
       <div class="top-section">
-        <div class="brand-header">
-          <div class="logo-box">
-            <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
-              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
-            </svg>
-          </div>
-          <div class="brand-title">
-            <span class="brand-livre">Livre</span><span class="brand-zone">Zone</span>
+        <div class="header-row">
+          <div class="brand-pill">
+            <div class="logo-box">
+              <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+                <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+              </svg>
+            </div>
+            <div class="brand-title">
+              <span class="brand-livre">Livre</span><span class="brand-zone">Zone</span>
+            </div>
           </div>
         </div>
-        <div class="book-title" style="font-size: ${titleFontSize(title.length)}px;">
-          ${title}
+
+        <div class="title-group">
+          <div class="book-title" dir="auto" style="font-size: ${titleFontSize(titleLen)}px;">
+            ${title}
+          </div>
+          ${metaHtml}
         </div>
       </div>
+
       <div class="bottom-section">
         ${priceHtml}
       </div>
     </div>
+
+    ${coverHtml}
   </div>
 </body>
 </html>`;

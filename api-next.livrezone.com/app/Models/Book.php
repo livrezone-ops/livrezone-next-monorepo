@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Traits\HasCoverUrls;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Log;
 use Laravel\Scout\Searchable;
 
 class Book extends Model
@@ -111,5 +112,19 @@ class Book extends Model
 
         return $isbn !== ''
             && in_array($isbn, (array) config('livrezone.blocked_cover_isbns', []), true);
+    }
+
+    /**
+     * Synchronise immédiatement ce livre dans Meilisearch (sans attendre la queue),
+     * avec repli vers la file d'attente si Meilisearch est momentanément indisponible.
+     */
+    public function syncSearchNow(): void
+    {
+        try {
+            $this->searchableSync();
+        } catch (\Throwable $e) {
+            Log::warning('Book::syncSearchNow fallback queue: '.$e->getMessage(), ['book_id' => $this->id]);
+            $this->searchable();
+        }
     }
 }

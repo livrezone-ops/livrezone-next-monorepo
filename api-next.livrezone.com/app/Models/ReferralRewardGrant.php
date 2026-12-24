@@ -23,6 +23,7 @@ class ReferralRewardGrant extends Model
         'reward_id',
         'user_id',
         'signup_id',
+        'signups_spent',
         'status',
         'delivery',
         'granted_at',
@@ -30,6 +31,7 @@ class ReferralRewardGrant extends Model
     ];
 
     protected $casts = [
+        'signups_spent' => 'integer',
         'delivery' => 'array',
         'granted_at' => 'datetime',
         'delivered_at' => 'datetime',

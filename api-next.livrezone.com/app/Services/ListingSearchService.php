@@ -8,6 +8,7 @@ use App\Models\Language;
 use App\Models\Level;
 use App\Models\Listing;
 use App\Models\Subject;
+use App\Support\Isbn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -48,7 +49,7 @@ class ListingSearchService
         $query = Listing::query()->where('status', 'published');
 
         if ($request->get('compact') == '1') {
-            $query->select('id', 'title', 'price', 'discount_price', 'book_condition', 'cover_path', 'cover_source_url', 'isbn_13', 'user_id', 'book_id')
+            $query->select('id', 'title', 'price', 'discount_price', 'book_condition', 'cover_path', 'cover_source_url', 'isbn_13', 'user_id', 'book_id', 'published_at', 'created_at')
                 ->with([
                     'book:id,authors,isbn_13,cover_path,cover_source_url', // Requis pour l'accesseur cover_url
                     'user:id',
@@ -134,7 +135,8 @@ class ListingSearchService
 
         // Filtre ISBN exact (ex : lien « voir les vendeurs » d'une demande → /annonces?isbn=...)
         if ($request->filled('isbn')) {
-            $isbn = preg_replace('/[^0-9Xx]/', '', (string) $request->get('isbn'));
+            $rawIsbn = (string) $request->get('isbn');
+            $isbn = Isbn::normalizeTo13($rawIsbn) ?? Isbn::compact($rawIsbn);
             if ($isbn !== '') {
                 $query->where('isbn_13', $isbn);
             }
@@ -142,11 +144,13 @@ class ListingSearchService
 
         // 8. Recherche textuelle globale (via Meilisearch)
         if ($request->filled('search')) {
-            $search = $request->get('search');
+            $search = (string) $request->get('search');
+            $resolvedIsbn = Isbn::resolveSearchQuery($search);
+            $meiliSearch = $resolvedIsbn['mode'] === 'text' ? $search : $resolvedIsbn['value'];
 
             // On récupère d'abord les IDs correspondants très rapidement via Meilisearch
-            $listingIds = Listing::search($search)->take(200)->keys();
-            $bookIds = Book::search($search)->take(200)->keys();
+            $listingIds = Listing::search($meiliSearch)->take(200)->keys();
+            $bookIds = Book::search($meiliSearch)->take(200)->keys();
 
             $query->where(function ($q) use ($listingIds, $bookIds) {
                 $q->whereIn('id', $listingIds)
@@ -200,8 +204,8 @@ class ListingSearchService
                 ->selectRaw('MIN(effective_price) as min_price, MAX(effective_price) as max_price')
                 ->first();
 
-            $payload['price_min'] = (float) ($bounds->min_price ?? 0);
-            $payload['price_max'] = (float) ($bounds->max_price ?? 500);
+            $payload['price_min'] = (int) round((float) ($bounds->min_price ?? 0));
+            $payload['price_max'] = (int) round((float) ($bounds->max_price ?? 500));
         }
 
         $payload['facets'] = [

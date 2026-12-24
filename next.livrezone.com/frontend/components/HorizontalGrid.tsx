@@ -15,6 +15,8 @@ export interface SlimListing {
   coverUrl: string | null;
   url: string;
   city: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
   isbn?: string | null;
   user_id?: number | null;
   sellerNickname?: string | null;
@@ -139,6 +141,8 @@ export default function HorizontalGrid({
                 condition={listing.book_condition}
                 url={listing.url}
                 city={listing.city}
+                publishedAt={listing.published_at}
+                createdAt={listing.created_at}
                 listingId={listing.id}
                 listing={{
                   isbn: listing.isbn ?? null,

@@ -62,7 +62,7 @@ class AdminListingEditTest extends TestCase
 
         // Rien n'a été modifié.
         $this->assertSame('Livre test', $listing->fresh()->title);
-        $this->assertSame(10.0, (float) $listing->fresh()->price);
+        $this->assertSame(10, $listing->fresh()->price);
     }
 
     public function test_admin_can_show_foreign_listing_for_edit(): void
@@ -94,7 +94,7 @@ class AdminListingEditTest extends TestCase
             ->postJson("/api/admin/listings/{$listing->id}", [
                 'title' => 'Livre test',
                 'book_condition' => 'occas',
-                'price' => 15.5,
+                'price' => 16,
                 'quantity' => 2,
                 'category_id' => $category->id,
             ])
@@ -102,7 +102,7 @@ class AdminListingEditTest extends TestCase
             ->assertJsonPath('message', 'Annonce mise à jour avec succès');
 
         $fresh = $listing->fresh();
-        $this->assertSame(15.5, (float) $fresh->price);
+        $this->assertSame(16, $fresh->price);
         $this->assertSame(2, (int) $fresh->quantity);
         $this->assertSame($category->id, (int) $fresh->category_id);
         $this->assertSame('published', $fresh->status);

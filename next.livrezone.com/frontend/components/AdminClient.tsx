@@ -29,6 +29,7 @@ import ToastContainer, { ToastData, ToastType } from "@/components/Toast";
 import SortableTh from "@/components/SortableTh";
 import { useDebounced } from "@/hooks/useDebounced";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import { formatMadPrice, hasValidDiscount } from "@/lib/price";
 
 const PAGE_SIZE = 15;
 
@@ -886,13 +887,13 @@ function ListingsTab({ pushToast, initialFilter = "all" }: { pushToast: (m: stri
                     </td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{l.user?.profile?.nickname || `utilisateur-${l.user_id ?? "?"}`}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {l.discount_price ? (
+                      {hasValidDiscount(l.price, l.discount_price) ? (
                         <div>
-                          <span className="text-[10px] text-gray-400 line-through mr-1">{Number(l.price).toFixed(2)}</span>
-                          <span className="font-bold text-[#6D28D9] text-xs">{Number(l.discount_price).toFixed(2)} MAD</span>
+                          <span className="text-[10px] text-gray-400 line-through mr-1">{formatMadPrice(l.price)}</span>
+                          <span className="font-bold text-[#6D28D9] text-xs">{formatMadPrice(l.discount_price)} MAD</span>
                         </div>
                       ) : (
-                        <span className="font-bold text-gray-900 text-xs">{Number(l.price).toFixed(2)} MAD</span>
+                        <span className="font-bold text-gray-900 text-xs">{formatMadPrice(l.price)} MAD</span>
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">

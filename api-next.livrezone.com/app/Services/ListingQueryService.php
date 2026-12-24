@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Listing;
+use App\Models\Profile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Service centralisé de listing d'annonces (vendeur + admin).
@@ -116,8 +118,16 @@ class ListingQueryService
             ->get(['id', 'price']);
 
         foreach ($listings as $listing) {
+            $price = (int) round((float) $listing->price);
+            if ($price <= 0) {
+                continue;
+            }
+            $discounted = (int) round($price * (1 - ($percentage / 100)));
+            if ($discounted >= $price) {
+                $discounted = $price - 1;
+            }
             $listing->update([
-                'discount_price' => round($listing->price * (1 - ($percentage / 100)), 2),
+                'discount_price' => max(0, $discounted),
             ]);
         }
 
@@ -143,31 +153,81 @@ class ListingQueryService
 
     private function applySearch($query, ?string $search): void
     {
-        if (! $search) {
+        $term = trim((string) $search);
+        if ($term === '') {
             return;
         }
 
-        $query->where(function ($q) use ($search) {
-            $q->where('title', 'like', "%{$search}%")
-                ->orWhere('isbn_13', 'like', "%{$search}%");
+        $ids = $this->meilisearchListingIds($term);
+        $query->where(function ($q) use ($term, $ids) {
+            if (! empty($ids)) {
+                $q->whereIn('id', $ids);
+            }
+            $q->orWhere('title', 'like', "%{$term}%")
+                ->orWhere('isbn_13', 'like', "%{$term}%");
         });
     }
 
     private function applyAdminSearch($query, ?string $search): void
     {
-        if (! $search) {
+        $term = trim((string) $search);
+        if ($term === '') {
             return;
         }
 
-        $query->where(function ($q) use ($search) {
-            $q->where('listings.title', 'like', "%{$search}%")
-                ->orWhere('listings.isbn_13', 'like', "%{$search}%")
-                ->orWhere('listings.author', 'like', "%{$search}%")
-                ->orWhere('listings.publisher', 'like', "%{$search}%")
-                ->orWhereHas('user.profile', function ($pq) use ($search) {
-                    $pq->where('nickname', 'like', "%{$search}%");
+        $listingIds = $this->meilisearchListingIds($term);
+        $profileUserIds = $this->meilisearchProfileUserIds($term);
+
+        $query->where(function ($q) use ($term, $listingIds, $profileUserIds) {
+            if (! empty($listingIds)) {
+                $q->whereIn('listings.id', $listingIds);
+            }
+            if (! empty($profileUserIds)) {
+                $q->orWhereIn('listings.user_id', $profileUserIds);
+            }
+            $q->orWhere('listings.title', 'like', "%{$term}%")
+                ->orWhere('listings.isbn_13', 'like', "%{$term}%")
+                ->orWhere('listings.author', 'like', "%{$term}%")
+                ->orWhere('listings.publisher', 'like', "%{$term}%")
+                ->orWhereHas('user.profile', function ($pq) use ($term) {
+                    $pq->where('nickname', 'like', "%{$term}%");
                 });
         });
+    }
+
+    /**
+     * Recherche tolérante aux fautes de frappe via Meilisearch (repli silencieux SQL).
+     *
+     * @return int[]
+     */
+    private function meilisearchListingIds(string $term): array
+    {
+        try {
+            return array_values(array_map('intval', Listing::search($term)->take(500)->keys()->all()));
+        } catch (\Throwable $e) {
+            Log::warning('ListingQueryService Meilisearch indisponible : '.$e->getMessage());
+
+            return [];
+        }
+    }
+
+    /**
+     * @return int[]
+     */
+    private function meilisearchProfileUserIds(string $term): array
+    {
+        try {
+            $profileIds = Profile::search($term)->take(200)->keys()->all();
+            if (empty($profileIds)) {
+                return [];
+            }
+
+            return Profile::whereIn('id', $profileIds)->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        } catch (\Throwable $e) {
+            Log::warning('ListingQueryService Profile Meilisearch indisponible : '.$e->getMessage());
+
+            return [];
+        }
     }
 
     private function applySort($query, array $filters): void

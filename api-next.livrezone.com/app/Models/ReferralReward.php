@@ -12,7 +12,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * visites uniques) et son contenu — payload typé par reward_type :
  *
  * - pro_days         : {days: int}
- * - percent_discount : {percent: int, scope: 'monthly'|'yearly'}
+ * - premium_days     : {days: int}
+ * - percent_discount : {percent: int, scope: 'monthly'|'semiannual'|'yearly', plan?: 'pro'|'premium'}
  * - coupon           : {amount: float} (MAD)
  * - ebook/premium_ebook : {title: string, file_path: string} (disque local privé)
  * - physical_book / gift : {title: string}
@@ -22,7 +23,7 @@ class ReferralReward extends Model
     public const CONDITION_TYPES = ['signups', 'visits'];
 
     public const REWARD_TYPES = [
-        'pro_days', 'percent_discount', 'coupon',
+        'pro_days', 'premium_days', 'percent_discount', 'coupon',
         'ebook', 'premium_ebook', 'physical_book', 'gift',
     ];
 
@@ -69,8 +70,20 @@ class ReferralReward extends Model
 
         return match ($this->reward_type) {
             'pro_days' => ($payload['days'] ?? 0).' jours de compte Pro',
-            'percent_discount' => '-'.($payload['percent'] ?? 0).'% sur l\'abonnement '
-                .(($payload['scope'] ?? 'monthly') === 'yearly' ? 'annuel' : 'mensuel'),
+            'premium_days' => ((int) ($payload['days'] ?? 0) === 365
+                ? '1 an de compte Premium offert'
+                : ($payload['days'] ?? 0).' jours de compte Premium'),
+            'percent_discount' => '-'.($payload['percent'] ?? 0).'% sur '
+                .match ($payload['scope'] ?? 'monthly') {
+                    'yearly' => '1 an',
+                    'semiannual' => '6 mois',
+                    default => '1 mois',
+                }
+                .match ($payload['plan'] ?? null) {
+                    'premium' => ' de compte Premium',
+                    'pro' => ' de compte Pro',
+                    default => ' d\'abonnement',
+                },
             'coupon' => 'Coupon de '.($payload['amount'] ?? 0).' MAD',
             'ebook' => 'Livre numérique'.(isset($payload['title']) ? ' : '.$payload['title'] : ''),
             'premium_ebook' => 'Ebook premium'.(isset($payload['title']) ? ' : '.$payload['title'] : ''),

@@ -5,12 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Minus, Plus, Trash2, BookOpen } from "lucide-react";
 import { useCommerce, buildListingUrl, isListingAvailable, type CartLine } from "@/lib/commerce-store";
-
-const formatPrice = (val: number) =>
-  new Intl.NumberFormat("fr-FR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(val);
+import { effectivePrice, formatMadPrice } from "@/lib/price";
 
 export default function CartCard({ line }: { line: CartLine }) {
   const { updateCartQuantity, removeFromCart } = useCommerce();
@@ -18,7 +13,7 @@ export default function CartCard({ line }: { line: CartLine }) {
 
   const unavailable = !isListingAvailable(line.listing);
   const available = line.listing.availableQuantity ?? 99;
-  const unitPrice = Number(line.listing.discountPrice ?? line.listing.price ?? 0);
+  const unitPrice = effectivePrice(line.listing.price, line.listing.discountPrice);
   const maxQty = Math.max(1, Math.min(available, 99));
   const atMin = line.quantity <= 1;
   const atMax = line.quantity >= maxQty || unavailable;
@@ -60,7 +55,7 @@ export default function CartCard({ line }: { line: CartLine }) {
             </p>
           )}
           <p className="text-[13px] font-black text-gray-900 mt-1">
-            {formatPrice(unitPrice)}{" "}
+            {formatMadPrice(unitPrice)}{" "}
             <span className="text-[10px] font-medium text-gray-500">MAD</span>
           </p>
         </div>
@@ -113,7 +108,7 @@ export default function CartCard({ line }: { line: CartLine }) {
             </span>
 
             <span className="ml-auto text-[13px] font-black text-gray-900">
-              {formatPrice(unitPrice * line.quantity)} MAD
+              {formatMadPrice(unitPrice * line.quantity)} MAD
             </span>
           </>
         )}

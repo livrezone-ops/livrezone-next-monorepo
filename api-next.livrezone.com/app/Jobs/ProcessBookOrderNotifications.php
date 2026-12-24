@@ -37,8 +37,12 @@ class ProcessBookOrderNotifications implements ShouldQueue
         $subscriptionService = app(SubscriptionService::class);
 
         // Vendeurs éligibles aux notifications (Free inclus si la promo est active)
+        // ainsi que les administrateurs (assimilés au niveau Premium).
         $sellers = Profile::with(['user', 'user.notificationPreferences'])
-            ->whereIn('subscription_type', $subscriptionService->notifiableSubscriptionTypes())
+            ->where(function ($query) use ($subscriptionService) {
+                $query->whereIn('subscription_type', $subscriptionService->notifiableSubscriptionTypes())
+                    ->orWhereHas('user', fn ($q) => $q->where('is_admin', true));
+            })
             ->get();
 
         $delayHours = $subscriptionService->getNotificationDelayHours();
@@ -50,7 +54,7 @@ class ProcessBookOrderNotifications implements ShouldQueue
             }
 
             // Free (hors promo) : aucune notification
-            if (! $subscriptionService->canReceiveNotifications($profile)) {
+            if (! $subscriptionService->canReceiveNotifications($profile, $user)) {
                 continue;
             }
 
@@ -80,7 +84,7 @@ class ProcessBookOrderNotifications implements ShouldQueue
             }
 
             // Canaux autorisés selon l'abonnement (centralisé dans SubscriptionService)
-            $allowedChannels = $subscriptionService->allowedNotificationChannels($profile);
+            $allowedChannels = $subscriptionService->allowedNotificationChannels($profile, $user);
             $laravelChannels = [];
             $telegramChatId = null;
 
@@ -98,11 +102,11 @@ class ProcessBookOrderNotifications implements ShouldQueue
             if (count($laravelChannels) > 0) {
                 $notification = new BookOrderedNotification($this->order, $laravelChannels);
 
-                if ($subscriptionService->getEffectiveSubscription($profile) === 'pro') {
+                if ($subscriptionService->getEffectiveSubscription($profile, $user) === 'pro') {
                     // Différé de X heures pour les comptes Pro (ou Free en promo)
                     $user->notify($notification->delay(now()->addHours($delayHours)));
                 } else {
-                    // Premium = Immédiat
+                    // Premium / Admin = Immédiat
                     $user->notify($notification);
                 }
             }

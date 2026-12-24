@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import SmartCoverImage from "@/components/SmartCoverImage";
 import { trackEvent } from "@/lib/analytics";
+import { formatPublishedAgo } from "@/lib/date";
 
 export interface DemandItem {
   id: number;
@@ -70,6 +71,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
   const cityName = demand.user?.city?.name || demand.user?.city?.name_fr;
   const langName = demand.language?.name_fr || demand.language?.name;
   const bookHref = demand.book_id ? `/books/${demand.book_id}` : null;
+  const publishedLabel = formatPublishedAgo(demand.published_at) || demand.date_ago || "Récemment";
 
   const coverContent = cover ? (
     <SmartCoverImage
@@ -172,7 +174,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
           {/* Actions & Date compacts à droite */}
           <div className="flex items-center gap-3 shrink-0">
             <span className="text-xs text-gray-400 font-medium hidden lg:inline">
-              {demand.date_ago || "Récemment"}
+              {publishedLabel}
             </span>
 
             <div className="flex items-center gap-1.5">
@@ -307,7 +309,7 @@ export default function DemandCard({ demand, view = "grid" }: DemandCardProps) {
           <div className="mt-1 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 text-[11px] text-gray-400 font-medium">
               <Clock className="w-3 h-3 text-gray-300" />
-              <span>{demand.date_ago || "Récemment"}</span>
+              <span>{publishedLabel}</span>
             </div>
 
             <div className="flex items-center gap-1.5">

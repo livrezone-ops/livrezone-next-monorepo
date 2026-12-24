@@ -56,11 +56,15 @@ class ReferenceDataService
             $subscription = app(SubscriptionService::class);
             $pricing = [
                 'max_free_listings' => $subscription->getMaxFreeListings(),
+                'max_listing_images' => SubscriptionService::MAX_LISTING_IMAGES,
                 'pro_price' => $subscription->getProPrice(),
                 'premium_price' => $subscription->getPremiumPrice(),
+                'pro_price_semiannual' => $subscription->getProPriceSemiannual(),
+                'premium_price_semiannual' => $subscription->getPremiumPriceSemiannual(),
                 'pro_price_yearly' => $subscription->getProPriceYearly(),
                 'premium_price_yearly' => $subscription->getPremiumPriceYearly(),
                 'promo_pro_free' => $subscription->isPromoProFree(),
+                'promo_pro_free_until' => $subscription->getPromoProFreeUntil(),
                 'pro_notification_delay_hours' => $subscription->getNotificationDelayHours(),
                 'payment_gateways' => app(PaymentGatewayService::class)->enabled(),
                 'subscriptions_disabled' => $subscription->areSubscriptionsDisabled(),

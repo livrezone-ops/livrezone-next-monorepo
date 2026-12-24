@@ -13,14 +13,35 @@ class WhatsAppNotificationService
      */
     public function sendText(string $phone, string $message): bool
     {
-        if (! config('services.whatsapp.enabled', false)) {
-            return false;
-        }
-
         $number = $this->normalizePhone($phone);
         if (! $number) {
             Log::warning('WhatsApp Notification: numéro invalide ou manquant.');
 
+            return false;
+        }
+
+        return $this->dispatchText($number, $message);
+    }
+
+    /**
+     * Répond à un visiteur entrant sans forcer l'indicatif marocain (+212) :
+     * accepte un numéro international ou un JID WhatsApp (@s.whatsapp.net / @lid).
+     */
+    public function sendReply(string $recipient, string $message, ?int $delayMs = null): bool
+    {
+        $target = $this->resolveReplyRecipient($recipient);
+        if (! $target) {
+            Log::warning('WhatsApp Bot: destinataire invalide ou manquant.');
+
+            return false;
+        }
+
+        return $this->dispatchText($target, $message, $delayMs);
+    }
+
+    protected function dispatchText(string $number, string $message, ?int $delayMs = null): bool
+    {
+        if (! config('services.whatsapp.enabled', false)) {
             return false;
         }
 
@@ -34,13 +55,23 @@ class WhatsAppNotificationService
             return false;
         }
 
+        $payload = [
+            'number' => $number,
+            'text' => $message,
+        ];
+
+        if ($delayMs !== null && $delayMs > 0) {
+            $payload['delay'] = $delayMs;
+        }
+
+        $timeoutSeconds = ($delayMs !== null && $delayMs > 0)
+            ? max(15, (int) ceil($delayMs / 1000) + 10)
+            : 10;
+
         try {
             $response = Http::withHeaders(['apikey' => $apiKey])
-                ->timeout(10)
-                ->post("{$apiUrl}/message/sendText/{$instance}", [
-                    'number' => $number,
-                    'text' => $message,
-                ]);
+                ->timeout($timeoutSeconds)
+                ->post("{$apiUrl}/message/sendText/{$instance}", $payload);
 
             if ($response->failed()) {
                 Log::error('WhatsApp Notification failed: '.$response->body());
@@ -54,6 +85,28 @@ class WhatsAppNotificationService
 
             return false;
         }
+    }
+
+    protected function resolveReplyRecipient(string $recipient): ?string
+    {
+        $trimmed = trim($recipient);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (str_ends_with($trimmed, '@s.whatsapp.net')) {
+            $digits = preg_replace('/[^0-9]/', '', explode('@', $trimmed, 2)[0]);
+
+            return $digits !== '' ? $digits : null;
+        }
+
+        if (str_ends_with($trimmed, '@lid')) {
+            return $trimmed;
+        }
+
+        $digits = preg_replace('/[^0-9]/', '', $trimmed);
+
+        return $digits !== '' ? $digits : null;
     }
 
     /**

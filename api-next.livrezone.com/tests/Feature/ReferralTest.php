@@ -203,13 +203,20 @@ class ReferralTest extends TestCase
         [$filleul] = $this->registerReferredFilleul($referrer);
         $this->verifyEmail($filleul);
 
-        // Compteur + signup valid.
+        // Compteur + signup valid, aucune attribution automatique : notification d'éligibilité.
         $this->assertSame(1, $referrer->fresh()->profile->referral_signups_count);
         $this->assertSame(ReferralSignup::STATUS_VALID, ReferralSignup::where('filleul_user_id', $filleul->id)->value('status'));
+        $this->assertSame(0, ReferralRewardGrant::where('user_id', $referrer->id)->count());
+        $this->assertSame(1, $referrer->notifications()->count());
 
-        // Palier 1 attribué UNE fois, livraison Pro (7 j) via payments.
+        // Échange explicite du palier via redeem : déduit le solde et livre Pro (7 j).
+        $this->actingAs($referrer)
+            ->postJson("/api/referral/rewards/{$reward->id}/redeem")
+            ->assertCreated();
+
         $grant = ReferralRewardGrant::where('user_id', $referrer->id)->sole();
         $this->assertSame($reward->id, $grant->reward_id);
+        $this->assertSame(1, $referrer->fresh()->profile->referral_signups_spent);
 
         $payment = Payment::where('transaction_id', "referral-grant-{$grant->id}")->sole();
         $this->assertSame(0.0, (float) $payment->amount);
@@ -220,20 +227,26 @@ class ReferralTest extends TestCase
         // Le parrain passe en Pro.
         $this->assertSame('pro', $referrer->profile->fresh()->subscription_type);
 
-        // Notification in-app + trace Telegram admin.
-        $this->assertSame(1, $referrer->notifications()->count());
+        // Notifications in-app : éligibilité + déblocage.
+        $this->assertSame(2, $referrer->notifications()->count());
     }
 
     public function test_email_verification_is_idempotent(): void
     {
         $referrer = $this->createReferrer();
-        $this->createReward(['threshold_value' => 1]);
+        $reward = $this->createReward(['threshold_value' => 1]);
 
         [$filleul] = $this->registerReferredFilleul($referrer);
         $this->verifyEmail($filleul);
         $this->verifyEmail($filleul); // double clic / rejeu du lien
 
         $this->assertSame(1, $referrer->fresh()->profile->referral_signups_count);
+        $this->assertSame(0, ReferralRewardGrant::count());
+
+        // Un seul échange possible pour un palier non répétable.
+        $this->actingAs($referrer)->postJson("/api/referral/rewards/{$reward->id}/redeem")->assertCreated();
+        $this->actingAs($referrer)->postJson("/api/referral/rewards/{$reward->id}/redeem")->assertUnprocessable();
+
         $this->assertSame(1, ReferralRewardGrant::count());
         $this->assertSame(1, Payment::count());
     }
@@ -248,10 +261,15 @@ class ReferralTest extends TestCase
             'reward_payload' => ['amount' => 25],
         ]);
 
-        $this->trackVisit($referrer, '41.92.0.10');
-        $this->assertNull(ReferralRewardGrant::first());
+        $this->trackVisit($referrer, '41.92.0.10')->assertJsonPath('counted', true);
+        $this->assertSame(0, ReferralRewardGrant::count());
+        $this->assertSame(0, $referrer->notifications()->count());
 
-        $this->trackVisit($referrer, '41.92.0.11'); // 2ᵉ visite unique → seuil atteint
+        $this->trackVisit($referrer, '41.92.0.11')->assertJsonPath('counted', true); // 2ᵉ visite unique → seuil atteint (éligible, pas auto-attribué)
+        $this->assertSame(0, ReferralRewardGrant::count());
+        $this->assertSame(1, $referrer->notifications()->count());
+
+        $this->actingAs($referrer)->postJson("/api/referral/rewards/{$reward->id}/redeem")->assertCreated();
         $grant = ReferralRewardGrant::where('user_id', $referrer->id)->sole();
 
         $couponCode = $grant->delivery['code'] ?? null;
@@ -267,14 +285,18 @@ class ReferralTest extends TestCase
         $referrer = $this->createReferrer();
         $this->settings->set('referral_max_rewards_per_month', 1);
 
-        $this->createReward(['name' => 'Palier A', 'threshold_value' => 2]);
-        $this->createReward(['name' => 'Palier B', 'threshold_value' => 2, 'reward_payload' => ['days' => 30]]);
+        $rewardA = $this->createReward(['name' => 'Palier A', 'threshold_value' => 2]);
+        $rewardB = $this->createReward(['name' => 'Palier B', 'threshold_value' => 2, 'reward_payload' => ['days' => 30]]);
 
-        [$filleul1, $filleul2] = $this->registerReferredFilleul($referrer, 2);
-        $this->verifyEmail($filleul1);
-        $this->verifyEmail($filleul2);
+        $filleuls = $this->registerReferredFilleul($referrer, 4);
+        foreach ($filleuls as $filleul) {
+            $this->verifyEmail($filleul);
+        }
 
-        // Cap mensuel = 1 : seul le premier palier évalué passe.
+        // Cap mensuel = 1 sur les paliers threshold > 1 : seul le premier échange passe.
+        $this->actingAs($referrer)->postJson("/api/referral/rewards/{$rewardA->id}/redeem")->assertCreated();
+        $this->actingAs($referrer)->postJson("/api/referral/rewards/{$rewardB->id}/redeem")->assertUnprocessable();
+
         $this->assertSame(1, ReferralRewardGrant::where('status', '!=', ReferralRewardGrant::STATUS_CANCELLED)->count());
     }
 
@@ -286,10 +308,12 @@ class ReferralTest extends TestCase
         // Prix Pro fixé : la conversion premium → coupon en dépend.
         app(SubscriptionService::class)->setSetting('pro_price', 35);
 
-        $this->createReward(['threshold_value' => 1, 'reward_payload' => ['days' => 7]]);
+        $reward = $this->createReward(['threshold_value' => 1, 'reward_payload' => ['days' => 7]]);
 
         [$filleul] = $this->registerReferredFilleul($referrer);
         $this->verifyEmail($filleul);
+
+        $this->actingAs($referrer)->postJson("/api/referral/rewards/{$reward->id}/redeem")->assertCreated();
 
         // Pas de déclassement premium → Pro : coupon de valeur équivalente.
         $this->assertSame('premium', $referrer->profile->fresh()->subscription_type);

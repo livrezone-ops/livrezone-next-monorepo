@@ -1,8 +1,13 @@
 <?php
 
 use App\Http\Controllers\Api\Auth\AuthController;
+use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
+use Illuminate\Cookie\Middleware\EncryptCookies;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 // Enregistre /broadcasting/auth et /broadcasting/refresh (requis pour les canaux privés Reverb/Sanctum SPA).
 Broadcast::routes(['middleware' => ['auth:sanctum']]);
@@ -92,6 +97,16 @@ Route::get('/book-cover-proxy/{path}', function (string $path) {
     }
 
     return response()->file($fullPath, [
-        'Cache-Control' => 'public, max-age=86400',
+        'Cache-Control' => 'public, max-age=2592000',
     ]);
-})->where('path', '.*')->name('covers.show');
+})
+    // Route statique publique : sans session ni cookies CSRF pour permettre le cache Cloudflare Edge.
+    ->withoutMiddleware([
+        EncryptCookies::class,
+        AddQueuedCookiesToResponse::class,
+        StartSession::class,
+        ShareErrorsFromSession::class,
+        PreventRequestForgery::class,
+    ])
+    ->where('path', '.*')
+    ->name('covers.show');
