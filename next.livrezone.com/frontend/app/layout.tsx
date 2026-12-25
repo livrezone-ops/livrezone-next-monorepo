@@ -7,6 +7,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import ReferralTracker from "@/components/ReferralTracker";
 import ReferralBanner from "@/components/ReferralBanner";
+import NavigationProgress from "@/components/NavigationProgress";
 import { toJsonLd } from "@/lib/safe-json-ld";
 import { SITE_URL } from "@/lib/site-url";
 import { ogDefaults } from "@/lib/og";
@@ -122,6 +123,7 @@ export default function RootLayout({
           strategy="afterInteractive"
         />
         <Providers>
+          <NavigationProgress />
           <ReferralTracker />
           <Header />
           <ReferralBanner />

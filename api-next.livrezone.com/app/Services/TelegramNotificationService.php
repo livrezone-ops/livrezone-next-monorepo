@@ -64,7 +64,7 @@ class TelegramNotificationService
                 Log::error('Telegram Notification failed: '.$response->body());
             }
         } catch (\Exception $e) {
-            Log::error('Telegram Notification Exception: '.$e->getMessage());
+            Log::error('Telegram Notification Exception: '.$this->sanitizeExceptionMessage($e->getMessage(), (string) $botToken));
         }
     }
 
@@ -100,7 +100,7 @@ class TelegramNotificationService
                 Log::error('Telegram Notification failed: '.$response->body());
             }
         } catch (\Exception $e) {
-            Log::error('Telegram Notification Exception: '.$e->getMessage());
+            Log::error('Telegram Notification Exception: '.$this->sanitizeExceptionMessage($e->getMessage(), (string) $botToken));
         }
     }
 
@@ -135,7 +135,16 @@ class TelegramNotificationService
                 Log::error('Telegram Notification failed: '.$response->body());
             }
         } catch (\Exception $e) {
-            Log::error('Telegram Notification Exception: '.$e->getMessage());
+            Log::error('Telegram Notification Exception: '.$this->sanitizeExceptionMessage($e->getMessage(), (string) $botToken));
         }
+    }
+
+    private function sanitizeExceptionMessage(string $message, string $botToken): string
+    {
+        if ($botToken !== '') {
+            $message = str_replace($botToken, '[REDACTED]', $message);
+        }
+
+        return preg_replace('/bot\d+:[A-Za-z0-9_-]+/', 'bot[REDACTED]', $message) ?? $message;
     }
 }
