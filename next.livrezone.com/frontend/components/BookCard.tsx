@@ -88,7 +88,7 @@ export default function BookCard({
         )}
 
         {/* Cover Image with Link */}
-        <Link href={url} className="block relative w-full pb-[140%] overflow-hidden">
+        <Link href={url} prefetch={false} className="block relative w-full pb-[140%] overflow-hidden">
           {cover ? (
             <SmartCoverImage
               src={cover}
@@ -105,8 +105,8 @@ export default function BookCard({
 
         {/* Hover Actions (Desktop overlay, translates up) */}
         <div className="absolute bottom-0 left-0 flex w-full transition-all duration-300 
-                    translate-y-full opacity-0 
-                    group-hover:translate-y-0 group-hover:opacity-100">
+                    translate-y-full opacity-0 pointer-events-none
+                    group-hover:translate-y-0 group-hover:opacity-100 group-hover:pointer-events-auto">
           
           {/* Wishlist Button */}
           <button
@@ -144,7 +144,7 @@ export default function BookCard({
           className="line-clamp-2 min-h-[40px] text-[15px] font-bold leading-tight text-gray-900 hover:text-[#6D28D9] transition-colors mb-1 w-full" 
           title={title}
         >
-          <Link href={url} className="hover:underline">
+          <Link href={url} prefetch={false} className="hover:underline">
             {title.charAt(0).toUpperCase() + title.slice(1).toLowerCase()}
           </Link>
           {author && (

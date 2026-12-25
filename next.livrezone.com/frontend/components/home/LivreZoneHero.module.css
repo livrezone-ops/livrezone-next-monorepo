@@ -201,6 +201,11 @@
   animation: scrollDown var(--scroll-duration, 4s) linear infinite;
 }
 
+.wall:hover .bookColumn,
+.wall:focus-within .bookColumn {
+  animation-play-state: paused;
+}
+
 @keyframes scrollUp {
   from {
     translate: 0 0;

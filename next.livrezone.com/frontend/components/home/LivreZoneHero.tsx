@@ -203,6 +203,7 @@ export default function LivreZoneHero({
                         <Link
                           key={`${book.id}-${bookIndex}`}
                           href={book.href}
+                          prefetch={false}
                           className={styles.book}
                           aria-label={`Voir l'annonce : ${book.title}`}
                           tabIndex={isActive ? 0 : -1}
