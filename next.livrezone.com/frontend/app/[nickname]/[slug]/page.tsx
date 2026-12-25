@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound, permanentRedirect } from "next/navigation";
-import { listingSlug } from "@/lib/book-slug";
+import { listingSlug, safeDecodeSlug } from "@/lib/book-slug";
 import ListingDetailFetcher from "./ListingDetailFetcher";
 import { getPublicListing, resolveListingCover, resolveListingGallery, type ListingImage } from "@/lib/listings-api";
 import { toJsonLd } from "@/lib/safe-json-ld";
@@ -127,7 +127,7 @@ export async function generateMetadata({
   // Canonical depuis les données (SEO 06/09) — même format que le lien Telegram
   // admin (id-isbn-titre). Les variantes de slug sont 308 vers ce canonical.
   const canonicalSlug = listingSlug(listing);
-  const canonical = `${SITE_URL}/${nickname}/${canonicalSlug}`;
+  const canonical = encodeURI(`${SITE_URL}/${nickname}/${canonicalSlug}`);
   const title = buildTitle(listing);
   const description = buildDescription(listing);
   // Pour WhatsApp (crawler WhatsApp/...), on sert la photo de couverture brute
@@ -215,7 +215,7 @@ function buildBreadcrumbJsonLd(listing: Listing, slug: string) {
 function buildBookJsonLd(listing: Listing, slug: string): Record<string, unknown> {
   const sellerNickname =
     listing.user.profile?.nickname || `utilisateur-${listing.user_id}`;
-  const canonical = `${SITE_URL}/${sellerNickname}/${slug}`;
+  const canonical = encodeURI(`${SITE_URL}/${sellerNickname}/${slug}`);
   const price = effectivePrice(listing.price, listing.discount_price);
   const gallery = resolveListingGallery(listing);
 
@@ -277,9 +277,10 @@ export default async function ListingPage({ params }: PageProps) {
   if (!listing) return notFound();
 
   // Normalisation du slug (SEO 06/09) : variantes 308 vers le canonique.
+  // Décodage préalable : Next peut fournir les segments arabes percent-encodés.
   const canonicalSlug = listingSlug(listing);
-  if (slug !== canonicalSlug) {
-    permanentRedirect(`/${nickname}/${canonicalSlug}`);
+  if (safeDecodeSlug(slug) !== canonicalSlug) {
+    permanentRedirect(`/${nickname}/${encodeURIComponent(canonicalSlug)}`);
   }
 
   return (

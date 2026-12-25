@@ -8,6 +8,7 @@ import { toJsonLd } from "@/lib/safe-json-ld";
 import { SITE_URL } from "@/lib/site-url";
 import { ogDefaults } from "@/lib/og";
 import { resolveListingCover } from "@/lib/listings-api";
+import { listingSlug } from "@/lib/book-slug";
 import { toIntPrice } from "@/lib/price";
 import {
   BookOpen,
@@ -122,9 +123,8 @@ function toSlimListing(listing: Listing): SlimListing {
   }
 
   const nickname = listing.user?.profile?.nickname || `utilisateur-${listing.user_id || ""}`;
-  const isbn = listing.isbn_13 || listing.book?.isbn_13 || "livre";
-  const titleSlug = slugify(listing.title);
-  const url = `/${nickname}/${listing.id}-${isbn}-${titleSlug}`;
+  const isbn = listing.isbn_13 || listing.book?.isbn_13 || null;
+  const url = `/${nickname}/${listingSlug({ id: listing.id, isbn_13: isbn, title: listing.title })}`;
 
   return {
     id: listing.id,
@@ -236,19 +236,6 @@ const heroCategories = [
   { name: "Religion", href: "/annonces?category=RELIGION" },
 ];
 
-const slugify = (text: string) => {
-  return text
-    .toString()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/[^\w\-]+/g, "")
-    .replace(/\-\-+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
-};
-
 // Convertit un listing en entrée du mur de couvertures du hero
 function toHeroListing(listing: Listing): HeroListing {
   // Chaîne partagée (lib/listings-api) : catalogue réelle > upload vendeur >
@@ -261,9 +248,8 @@ function toHeroListing(listing: Listing): HeroListing {
 
   const nickname =
     listing.user?.profile?.nickname || `utilisateur-${listing.user_id || ""}`;
-  const isbn = listing.isbn_13 || listing.book?.isbn_13 || "livre";
-  const titleSlug = slugify(listing.title);
-  const href = `/${nickname}/${listing.id}-${isbn}-${titleSlug}`;
+  const isbn = listing.isbn_13 || listing.book?.isbn_13 || null;
+  const href = `/${nickname}/${listingSlug({ id: listing.id, isbn_13: isbn, title: listing.title })}`;
 
   return {
     id: listing.id,

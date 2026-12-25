@@ -6,10 +6,21 @@ export function slugifyTitle(title: string | null | undefined, slice = 60): stri
   const slug = (title || "")
     .toLowerCase()
     .normalize("NFD")
+    // Conserve les lettres Unicode (latin + arabe) et les chiffres ; retire
+    // uniquement les diacritiques combinants (accents, tashkeel) et la ponctuation.
     .replace(/\p{M}/gu, "")
-    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+|-+$/g, "");
-  return slice > 0 ? slug.slice(0, slice) : slug;
+  return slice > 0 ? slug.slice(0, slice).replace(/-+$/g, "") : slug;
+}
+
+/** Décode un segment d'URL potentiellement encodé (%D9%85…) sans jamais lever d'exception. */
+export function safeDecodeSlug(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 /** Slug canonique d'une fiche livre : {id}-{isbn}-{titre-slugifié-60}. */

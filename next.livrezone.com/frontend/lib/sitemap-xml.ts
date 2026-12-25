@@ -15,7 +15,7 @@ export function urlsetXml(urls: { loc: string; lastmod?: string | null }[]): str
   const body = urls
     .map(
       (u) =>
-        `<url><loc>${esc(u.loc)}</loc><lastmod>${u.lastmod || now}</lastmod></url>`,
+        `<url><loc>${esc(encodeURI(u.loc))}</loc><lastmod>${u.lastmod || now}</lastmod></url>`,
     )
     .join("");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${body}</urlset>`;

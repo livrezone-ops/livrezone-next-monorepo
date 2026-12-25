@@ -1,6 +1,8 @@
 // Récupération publique des annonces pour le SSR (SEO).
 // Même convention d'URL que la page d'accueil (INTERNAL_API_URL puis NEXT_PUBLIC_API_URL).
+import { cache } from "react";
 import { SITE_URL } from "@/lib/site-url";
+import { listingSlug, slugifyTitle } from "@/lib/book-slug";
 
 export interface ListingImage {
   id: number;
@@ -93,24 +95,14 @@ export interface PublicProfile {
 }
 
 export function slugify(text: string): string {
-  return text
-    .toString()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/[^\w\-]+/g, "")
-    .replace(/\-\-+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
+  return slugifyTitle(text);
 }
 
 export function buildListingPath(listing: ListingSummary): string {
   const nickname =
     listing.user?.profile?.nickname || `utilisateur-${listing.user_id}`;
-  const isbn = listing.isbn_13 || listing.book?.isbn_13 || "livre";
-  const titleSlug = slugify(listing.title);
-  return `/${nickname}/${listing.id}-${isbn}-${titleSlug}`;
+  const isbn = listing.isbn_13 || listing.book?.isbn_13 || null;
+  return `/${nickname}/${listingSlug({ id: listing.id, isbn_13: isbn, title: listing.title })}`;
 }
 
 /**
@@ -290,7 +282,9 @@ export interface ListingDetail {
   updated_at?: string | null;
 }
 
-export async function getPublicListing(id: string): Promise<ListingDetail | null> {
+// React cache() déduplique les appels generateMetadata() + page() dans la même
+// requête SSR malgré cache: "no-store" (un seul appel API au lieu de deux).
+export const getPublicListing = cache(async (id: string): Promise<ListingDetail | null> => {
   try {
     // Règle produit : une annonce pending_admin reste visible par son créateur
     // et l'admin (Gate::allows('view')). Côté SSR il faut donc transmettre les
@@ -336,7 +330,7 @@ export async function getPublicListing(id: string): Promise<ListingDetail | null
   } catch {
     return null;
   }
-}
+});
 
 export async function getPublicProfile(
   nickname: string

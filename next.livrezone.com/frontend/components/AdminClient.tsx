@@ -4,7 +4,7 @@ import React, { useState, useRef } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import SmartCoverImage from "@/components/SmartCoverImage";
-import { slugify } from "@/lib/listings-api";
+import { listingSlug } from "@/lib/book-slug";
 import {
   Users,
   BookOpen,
@@ -120,8 +120,7 @@ function getAvatarUrl(p?: AdminUser["profile"]): string | null {
 // d'URL que le reste du site (/{nickname}/{id}-{isbn}-{titre-slugifié}).
 function listingDetailPath(l: AdminListing): string {
   const nickname = l.user?.profile?.nickname || `utilisateur-${l.user_id ?? "?"}`;
-  const isbn = l.isbn_13 || "livre";
-  return `/${nickname}/${l.id}-${isbn}-${slugify(l.title)}`;
+  return `/${nickname}/${listingSlug({ id: l.id, isbn_13: l.isbn_13, title: l.title })}`;
 }
 
 export default function AdminClient({

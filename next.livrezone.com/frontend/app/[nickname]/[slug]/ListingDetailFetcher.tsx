@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/axios";
+import { listingSlug } from "@/lib/book-slug";
 import { resolveListingCover, type ListingImage } from "@/lib/listings-api";
 import { toIntPrice } from "@/lib/price";
 import ListingDetailsCard from "@/components/ListingDetailsCard";
@@ -69,19 +70,6 @@ interface SlimListing {
   created_at?: string | null;
 }
 
-function slugify(text: string): string {
-  return text
-    .toString()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/[^\w\-]+/g, "")
-    .replace(/\-\-+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
-}
-
 function toSlimListing(listing: Listing): SlimListing {
   const authors = listing.book?.authors
     ? Array.isArray(listing.book.authors)
@@ -102,9 +90,8 @@ function toSlimListing(listing: Listing): SlimListing {
 
   const nickname =
     listing.user.profile?.nickname || `utilisateur-${listing.user.id}`;
-  const isbn = listing.book?.isbn_13 || listing.isbn_13 || "livre";
-  const titleSlug = slugify(listing.title);
-  const url = `/${nickname}/${listing.id}-${isbn}-${titleSlug}`;
+  const isbn = listing.book?.isbn_13 || listing.isbn_13 || null;
+  const url = `/${nickname}/${listingSlug({ id: listing.id, isbn_13: isbn, title: listing.title })}`;
 
   return {
     id: listing.id,
@@ -135,6 +122,7 @@ export default function ListingDetailFetcher({
       return data.data;
     },
     initialData: initialListing,
+    staleTime: 1000 * 60,
     retry: false,
   });
 

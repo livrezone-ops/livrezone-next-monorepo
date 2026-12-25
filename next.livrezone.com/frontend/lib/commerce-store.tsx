@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "./axios";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/Toast";
+import { listingSlug } from "./book-slug";
 import { effectivePrice, toIntPrice } from "@/lib/price";
 
 // ---------------------------------------------------------------------------
@@ -116,22 +117,7 @@ export function isListingAvailable(l: Pick<StoreListing, "status" | "availableQu
 export function buildListingUrl(l: Pick<StoreListing, "id" | "title" | "isbn" | "sellerNickname" | "user_id">): string {
   const nickname =
     l.sellerNickname || `utilisateur-${l.user_id ?? "x"}`;
-  const isbn = l.isbn || "livre";
-  const titleSlug = slugify(l.title);
-  return `/${nickname}/${l.id}-${isbn}-${titleSlug}`;
-}
-
-function slugify(text: string): string {
-  return text
-    .toString()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/[^\w\-]+/g, "")
-    .replace(/\-\-+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
+  return `/${nickname}/${listingSlug({ id: l.id, isbn_13: l.isbn ?? null, title: l.title })}`;
 }
 
 function safeGet(key: string): PersistedLine[] {

@@ -81,6 +81,9 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
   const [showPhoneModal, setShowPhoneModal] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  // Ne charge initialement que la photo principale (#0) ; les autres slides
+  // pleine taille sont montées à la demande (survol, clic, swipe).
+  const [loadedSlides, setLoadedSlides] = useState<Set<number>>(() => new Set([0]));
   const carouselRef = useRef<HTMLDivElement | null>(null);
 
   const { success } = useToast();
@@ -206,8 +209,21 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
       || listing.cover_source_url
       || null;
 
+  const ensureSlideLoaded = (index: number) => {
+    setLoadedSlides((prev) => {
+      const candidates = [index - 1, index, index + 1].filter(
+        (i) => i >= 0 && i < gallery.length,
+      );
+      if (candidates.every((i) => prev.has(i))) return prev;
+      const next = new Set(prev);
+      for (const i of candidates) next.add(i);
+      return next;
+    });
+  };
+
   const goToImage = (index: number) => {
     const clamped = Math.max(0, Math.min(gallery.length - 1, index));
+    ensureSlideLoaded(clamped);
     setActiveImageIndex(clamped);
     const track = carouselRef.current;
     if (track && track.clientWidth > 0) {
@@ -223,6 +239,7 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
     if (!track || track.clientWidth <= 0) return;
     const nextIndex = Math.round(track.scrollLeft / track.clientWidth);
     const clamped = Math.max(0, Math.min(gallery.length - 1, nextIndex));
+    ensureSlideLoaded(clamped);
     if (clamped !== activeImageIndex) {
       setActiveImageIndex(clamped);
     }
@@ -331,26 +348,32 @@ export default function ListingDetailsCard({ listing }: ListingDetailsCardProps)
               <div
                 ref={carouselRef}
                 onScroll={handleCarouselScroll}
+                onMouseEnter={() => ensureSlideLoaded(safeImageIndex)}
+                onTouchStart={() => ensureSlideLoaded(safeImageIndex)}
                 style={{ scrollbarWidth: "none" }}
                 className="absolute inset-0 flex overflow-x-auto snap-x snap-mandatory scroll-smooth overscroll-x-contain [&::-webkit-scrollbar]:hidden"
               >
                 {gallery.map((imgUrl, idx) => (
                   <div
                     key={`${imgUrl}-${idx}`}
-                    className="relative h-full w-full shrink-0 snap-center select-none"
+                    className="relative h-full w-full shrink-0 snap-center select-none bg-slate-50/40"
                   >
-                    <SmartCoverImage
-                      src={imgUrl}
-                      fallbackSrc={idx === 0 && fallbackCover !== imgUrl ? fallbackCover : null}
-                      alt={
-                        idx === 0
-                          ? `Couverture du livre ${listing.title} - LivreZone Maroc`
-                          : `Photo ${idx + 1} de ${listing.title} - LivreZone Maroc`
-                      }
-                      className="object-contain p-6 sm:p-8 select-none"
-                      sizes="(max-width: 768px) 100vw, 40vw"
-                      priority={idx === 0}
-                    />
+                    {(idx === 0 || loadedSlides.has(idx)) ? (
+                      <SmartCoverImage
+                        src={imgUrl}
+                        fallbackSrc={idx === 0 && fallbackCover !== imgUrl ? fallbackCover : null}
+                        alt={
+                          idx === 0
+                            ? `Couverture du livre ${listing.title} - LivreZone Maroc`
+                            : `Photo ${idx + 1} de ${listing.title} - LivreZone Maroc`
+                        }
+                        className="object-contain p-6 sm:p-8 select-none"
+                        sizes="(max-width: 768px) 100vw, 40vw"
+                        priority={idx === 0}
+                      />
+                    ) : (
+                      <div className="absolute inset-0 animate-pulse bg-slate-100/70" aria-hidden="true" />
+                    )}
                   </div>
                 ))}
               </div>

@@ -8,7 +8,7 @@ import OrderBookButton from "./OrderBookButton";
 import RelatedBooksSlider from "@/components/RelatedBooksSlider";
 import { SITE_URL } from "@/lib/site-url";
 import { ogDefaults } from "@/lib/og";
-import { bookSlug } from "@/lib/book-slug";
+import { bookSlug, safeDecodeSlug } from "@/lib/book-slug";
 import { toJsonLd } from "@/lib/safe-json-ld";
 import { getRelatedBooks } from "@/lib/books-api";
 import { permanentRedirect } from "next/navigation";
@@ -59,7 +59,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const description = `Découvrez les annonces pour le livre ${book.title}${book.authors ? ` de ${book.authors}` : ""} sur LivreZone Maroc.`;
   // Canonical depuis les données (SEO 06/09) : /books/{slug-libre} renvoie 200
   // sur n'importe quel slug — un seul URL canonique par fiche dans l'index.
-  const canonical = `${SITE_URL}/books/${bookSlug(book)}`;
+  const canonical = encodeURI(`${SITE_URL}/books/${bookSlug(book)}`);
 
   return {
     title,
@@ -79,8 +79,8 @@ export default async function BookDetailsPage({ params }: PageProps) {
   // 308 vers le canonique {id}-{isbn}-{titre}. Google traite 301 et 308
   // (redirections permanentes) de façon identique.
   const canonicalSlug = bookSlug(book);
-  if (slug !== canonicalSlug) {
-    permanentRedirect(`/books/${canonicalSlug}`);
+  if (safeDecodeSlug(slug) !== canonicalSlug) {
+    permanentRedirect(`/books/${encodeURIComponent(canonicalSlug)}`);
   }
 
   const listingsCount = book.active_listings_count ?? 0;
