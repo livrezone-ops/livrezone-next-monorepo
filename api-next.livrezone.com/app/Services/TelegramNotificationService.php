@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Listing;
+use App\Support\Slug;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -39,9 +40,8 @@ class TelegramNotificationService
         // page livre : l'admin veut atterrir directement sur l'annonce à modérer
         // (demande propriétaire 06/09).
         $nickname = $listing->user?->profile?->nickname ?? ('utilisateur-'.$listing->user_id);
-        $isbn = $listing->isbn_13 ?: 'livre';
-        $url = rtrim(config('app.frontend_url'), '/')
-            ."/{$nickname}/{$listing->id}-{$isbn}-".Str::slug((string) $listing->title);
+        $slug = Slug::listing((int) $listing->id, $listing->isbn_13, $listing->title, true);
+        $url = rtrim(config('app.frontend_url'), '/')."/{$nickname}/{$slug}";
 
         $message = "📚 *Nouvelle Annonce sur LivreZone !*\n"
             ."━━━━━━━━━━━━━━━━━━\n"

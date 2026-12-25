@@ -103,6 +103,15 @@ class Book extends Model
     }
 
     /**
+     * Invalide aussi les caches Edge / Next.js / navigateur (30 j) quand la
+     * couverture catalogue est remplacée (BookCoverService met à jour last_verified_at).
+     */
+    protected function coverCacheVersion(): ?string
+    {
+        return $this->last_verified_at ? (string) $this->last_verified_at->timestamp : null;
+    }
+
+    /**
      * Modération des couvertures : masque les ISBN de la liste
      * config('livrezone.blocked_cover_isbns') (cf. HasCoverUrls).
      */

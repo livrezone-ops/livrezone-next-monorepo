@@ -51,7 +51,7 @@ class ListingSearchService
         if ($request->get('compact') == '1') {
             $query->select('id', 'title', 'price', 'discount_price', 'book_condition', 'cover_path', 'cover_source_url', 'isbn_13', 'user_id', 'book_id', 'published_at', 'created_at')
                 ->with([
-                    'book:id,authors,isbn_13,cover_path,cover_source_url', // Requis pour l'accesseur cover_url
+                    'book:id,authors,isbn_13,cover_path,cover_source_url,last_verified_at', // Requis pour l'accesseur cover_url
                     'user:id',
                     'user.profile:id,user_id,nickname,city_id',
                     'user.profile.city:id,name',

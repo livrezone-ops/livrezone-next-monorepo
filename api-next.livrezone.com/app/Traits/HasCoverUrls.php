@@ -68,7 +68,7 @@ trait HasCoverUrls
         }
 
         // Couverture catalogue : nom de fichier simple (9782294788222.jpg)
-        return $this->coverCatalogBaseUrl().'/'.$this->catalogCoverFilename($path);
+        return $this->appendCoverVersion($this->coverCatalogBaseUrl().'/'.$this->catalogCoverFilename($path));
     }
 
     public function getCoverThumbnailUrlAttribute(): ?string
@@ -103,7 +103,7 @@ trait HasCoverUrls
             return asset('storage/'.$path);
         }
 
-        return $this->coverCatalogBaseUrl().'/thumbnails/'.$size.'/'.$this->catalogCoverWebpFilename($path);
+        return $this->appendCoverVersion($this->coverCatalogBaseUrl().'/thumbnails/'.$size.'/'.$this->catalogCoverWebpFilename($path));
     }
 
     /** Nom de fichier catalogue sans préfixe 'originals/' ni slash initial */
@@ -121,6 +121,22 @@ trait HasCoverUrls
     protected function coverCatalogBaseUrl(): string
     {
         return rtrim(config('livrezone.book_covers_url') ?: url('/book-cover-proxy'), '/');
+    }
+
+    /** Version de cache optionnelle (surchargée par Book via last_verified_at). */
+    protected function coverCacheVersion(): ?string
+    {
+        return null;
+    }
+
+    protected function appendCoverVersion(string $url): string
+    {
+        $version = $this->coverCacheVersion();
+        if ($version === null || $version === '') {
+            return $url;
+        }
+
+        return $url.(str_contains($url, '?') ? '&' : '?').'v='.rawurlencode($version);
     }
 
     /**

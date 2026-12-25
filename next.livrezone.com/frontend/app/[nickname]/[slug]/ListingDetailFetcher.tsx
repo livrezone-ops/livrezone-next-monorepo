@@ -147,7 +147,7 @@ function ListingDetailContent({ listing }: { listing: Listing }) {
     queryKey: ["listings", "user", listing.user.id, "exclude", listing.id],
     queryFn: async () => {
       const { data } = await api.get(`/listings`, {
-        params: { user_id: listing.user.id, exclude: listing.id, limit: 12 },
+        params: { user_id: listing.user.id, exclude: listing.id, limit: 12, compact: 1 },
       });
       return data.data ?? [];
     },

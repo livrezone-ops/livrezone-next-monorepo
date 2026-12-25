@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Listing;
+use App\Support\Slug;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -246,13 +247,7 @@ class WhatsAppBotService
     {
         $frontendUrl = rtrim((string) config('app.frontend_url'), '/');
         $nickname = $listing->user?->profile?->nickname ?: 'utilisateur-'.$listing->user_id;
-        $isbn = trim((string) ($listing->isbn_13 ?? ''));
-        $isbnPart = $isbn !== '' ? $isbn : 'livre';
-
-        $rawSlug = Str::slug((string) $listing->title);
-        $titleSlug = substr($rawSlug, 0, 60);
-
-        $listingSlug = "{$listing->id}-{$isbnPart}".($titleSlug !== '' ? "-{$titleSlug}" : '');
+        $listingSlug = Slug::listing((int) $listing->id, $listing->isbn_13, $listing->title, true);
 
         return "{$frontendUrl}/{$nickname}/{$listingSlug}";
     }

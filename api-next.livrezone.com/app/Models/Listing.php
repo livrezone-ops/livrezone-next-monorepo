@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
+use App\Support\Slug;
 use Laravel\Scout\Searchable;
 
 class Listing extends Model
@@ -263,9 +263,9 @@ class Listing extends Model
     public function getUrlAttribute()
     {
         $nickname = $this->user->profile->nickname ?? 'utilisateur-'.$this->user_id;
-        $slug = Str::slug($this->isbn_13.'-'.$this->title);
+        $slug = Slug::listing((int) $this->id, $this->isbn_13, $this->title, true);
 
-        return url("/{$nickname}/{$this->id}-{$slug}");
+        return rtrim((string) config('app.frontend_url'), '/')."/{$nickname}/{$slug}";
     }
 
     public function getSellerUrlAttribute()
